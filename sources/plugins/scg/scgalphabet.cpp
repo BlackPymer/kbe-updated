@@ -432,24 +432,12 @@ void SCgAlphabet::paintStruct(QPainter *painter, const QColor &color,
     {
     case StructType_Struct:
     {
-        // Class / struct: the familiar "#" inside the circle.
-        const qreal w = boundRect.width();
-        const qreal h = boundRect.height();
-        const QRectF r = boundRect.adjusted(w * 0.28, h * 0.28,
-                                            -w * 0.28, -h * 0.28);
-        QPen hashPen = painter->pen();
-        hashPen.setWidthF(1.35);
-        painter->setPen(hashPen);
+        // Structure: the classic central dot.
+        const qreal w = boundRect.width() / 10.f;
+        const qreal h = boundRect.height() / 10.f;
+        painter->setBrush(QBrush(color, Qt::SolidPattern));
+        painter->drawEllipse(-w, -h, w * 2 - 1, h * 2 - 1);
         painter->setBrush(Qt::NoBrush);
-
-        const qreal x1 = r.left() + r.width() / 3.0;
-        const qreal x2 = r.left() + r.width() * 2.0 / 3.0;
-        const qreal y1 = r.top() + r.height() / 3.0;
-        const qreal y2 = r.top() + r.height() * 2.0 / 3.0;
-        painter->drawLine(QPointF(x1, r.top()), QPointF(x1, r.bottom()));
-        painter->drawLine(QPointF(x2, r.top()), QPointF(x2, r.bottom()));
-        painter->drawLine(QPointF(r.left(), y1), QPointF(r.right(), y1));
-        painter->drawLine(QPointF(r.left(), y2), QPointF(r.right(), y2));
         break;
     }
 
@@ -514,18 +502,39 @@ void SCgAlphabet::paintStruct(QPainter *painter, const QColor &color,
         break;
 
     case StructType_Group:
-        painter->drawLine(boundRect.topLeft(), boundRect.bottomRight());
-        painter->drawLine(boundRect.topRight(), boundRect.bottomLeft());
-        painter->drawLine(boundRect.left(), boundRect.center().y(), boundRect.right(), boundRect.center().y());
+    {
+        // Class/group: the familiar "#" grid inside the circle.
+        const qreal w = boundRect.width();
+        const qreal h = boundRect.height();
+        const QRectF r = boundRect.adjusted(w * 0.28, h * 0.28,
+                                            -w * 0.28, -h * 0.28);
+        const qreal x1 = r.left() + r.width() / 3.0;
+        const qreal x2 = r.left() + r.width() * 2.0 / 3.0;
+        const qreal y1 = r.top() + r.height() / 3.0;
+        const qreal y2 = r.top() + r.height() * 2.0 / 3.0;
+        painter->drawLine(QPointF(x1, r.top()), QPointF(x1, r.bottom()));
+        painter->drawLine(QPointF(x2, r.top()), QPointF(x2, r.bottom()));
+        painter->drawLine(QPointF(r.left(), y1), QPointF(r.right(), y1));
+        painter->drawLine(QPointF(r.left(), y2), QPointF(r.right(), y2));
         break;
+    }
 
     case StructType_SuperGroup:
     {
-        painter->drawLine(boundRect.topLeft(), boundRect.bottomRight());
-        painter->drawLine(boundRect.topRight(), boundRect.bottomLeft());
-        painter->drawLine(boundRect.left(), boundRect.center().y(), boundRect.right(), boundRect.center().y());
-        const qreal r = qMin(boundRect.width(), boundRect.height()) * 0.16;
-        painter->drawEllipse(boundRect.center(), r, r);
+        const qreal w = boundRect.width();
+        const qreal h = boundRect.height();
+        const QRectF r = boundRect.adjusted(w * 0.24, h * 0.24,
+                                            -w * 0.24, -h * 0.24);
+        const qreal x1 = r.left() + r.width() / 3.0;
+        const qreal x2 = r.left() + r.width() * 2.0 / 3.0;
+        const qreal y1 = r.top() + r.height() / 3.0;
+        const qreal y2 = r.top() + r.height() * 2.0 / 3.0;
+        painter->drawLine(QPointF(x1, r.top()), QPointF(x1, r.bottom()));
+        painter->drawLine(QPointF(x2, r.top()), QPointF(x2, r.bottom()));
+        painter->drawLine(QPointF(r.left(), y1), QPointF(r.right(), y1));
+        painter->drawLine(QPointF(r.left(), y2), QPointF(r.right(), y2));
+        const qreal rr = qMin(w, h) * 0.43;
+        painter->drawEllipse(boundRect.center(), rr, rr);
         break;
     }
 

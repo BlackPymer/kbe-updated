@@ -77,6 +77,13 @@ collaboration mode.
 See [docs/COLLABORATION.md](docs/COLLABORATION.md) for protocol details, free
 hosting options and the recommended roadmap.
 
+### Agents (MCP)
+
+A dependency-free MCP bridge is included in `tools/kbe_mcp.py`. It joins an
+existing KBE session as a participant and gives an agent tools for reading and
+editing the graph (nodes, arrows, buses, contours). See
+[docs/MCP.md](docs/MCP.md) for the client configuration and tool list.
+
 ---
 
 ## Build

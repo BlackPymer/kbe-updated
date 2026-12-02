@@ -17,3 +17,6 @@ sources/kbe/ui_mainwindow.h
 installer/sources/*
 
 dist/
+
+__pycache__/
+*.pyc

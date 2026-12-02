@@ -494,7 +494,9 @@ void SCgWindow::applyTheme()
     const QColor normalColor = dark ? QColor(225, 232, 245) : QColor(0, 0, 0);
     const QColor selectedColor = dark ? QColor(110, 230, 140) : QColor(0, 193, 43);
     const QColor highlightColor = dark ? QColor(255, 180, 90) : QColor(255, 124, 0);
-    const QColor textColor = dark ? QColor(130, 180, 255) : QColor(0, 64, 164);
+    // Dark theme: use a pale blue instead of saturated blue, which was hard
+    // to read against the dark canvas.
+    const QColor textColor = dark ? QColor(205, 222, 255) : QColor(0, 64, 164);
     const QColor textSelectedColor = dark ? QColor(235, 150, 245) : QColor(234, 102, 244);
     const QColor textHighlightColor = dark ? QColor(210, 210, 120) : QColor(155, 157, 69);
 
