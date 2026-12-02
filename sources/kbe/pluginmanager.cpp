@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QDebug>
+#include <QLibrary>
 #include <QPluginLoader>
 #include <QWidget>
 
@@ -51,8 +52,9 @@ void PluginManager::initialize(QString const & _dirPath)
         QString fileName = dirIt.next();
         QFileInfo fionfo(fileName);
 
-        // skip non file objetcs
-        if (!fionfo.isFile()) continue;
+        // skip non file objects and anything that is not a shared library
+        if (!fionfo.isFile() || !QLibrary::isLibrary(fileName))
+            continue;
 
         try
         {
@@ -66,7 +68,14 @@ void PluginManager::initialize(QString const & _dirPath)
 
 void PluginManager::shutdown()
 {
-
+    for (QPluginLoader *loader : mPluginLoaders)
+    {
+        if (!loader)
+            continue;
+        PluginInterface *plugin = qobject_cast<PluginInterface*>(loader->instance());
+        if (plugin)
+            plugin->shutdown();
+    }
 }
 
 void PluginManager::loadPlugin(QString const & path)
@@ -81,6 +90,8 @@ void PluginManager::loadPlugin(QString const & path)
     {
         qDebug() << loader->errorString();
         qDebug() << QString("Can't load plugin '%1'").arg(path);
+        delete loader;
+        return;
     }
 
     // process instances
@@ -89,8 +100,10 @@ void PluginManager::loadPlugin(QString const & path)
     {
         mPluginLoaders[path] = loader;
         processLoadPlugin(plugInterface);
-    }else
+    }
+    else
     {
+        loader->unload();
         delete loader;
         qDebug() << QString("There are no plugin interface in '%1'").arg(path);
     }
@@ -156,9 +169,9 @@ QString PluginManager::openFilters() const
 
     if (!filters.isEmpty())
         filters += "\n";
-    filters += tr("All files") + "*.*";
+    filters += tr("All files") + " (*.*)";
 
-    filters = tr("All supported files") + QString("(%1)\n").arg(allFormats) + filters;
+    filters = tr("All supported files") + QString(" (%1)\n").arg(allFormats) + filters;
 
     return filters;
 }

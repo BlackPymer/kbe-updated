@@ -74,7 +74,7 @@ void SCgTextItem::hoverLeaveEvent(QGraphicsSceneHoverEvent *event)
 
 void SCgTextItem::mousePressEvent(QGraphicsSceneMouseEvent *event)
 {
-    if (parentItem()->isSelected())
+    if (parentItem() && parentItem()->isSelected())
         setFlag(QGraphicsItem::ItemIsMovable);
     QGraphicsTextItem::mousePressEvent(event);
 }

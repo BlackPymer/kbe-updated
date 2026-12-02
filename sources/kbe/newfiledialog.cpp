@@ -64,5 +64,7 @@ NewFileDialog::~NewFileDialog()
 
 QString NewFileDialog::selectedEditor() const
 {
-    return mAvailableTypesList->selectedItems().at(0)->data(EditorTypeRole).toString();
+    const QList<QListWidgetItem*> selected = mAvailableTypesList->selectedItems();
+    return selected.isEmpty() ? QString()
+                              : selected.first()->data(EditorTypeRole).toString();
 }

@@ -57,6 +57,12 @@
 #include <QGraphicsProxyWidget>
 #include <QCursor>
 #include <QMimeData>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
+#include <algorithm>
+#include <functional>
 
 SCgScene::SCgScene(QUndoStack *undoStack, QObject *parent) :
     QGraphicsScene(parent),
@@ -64,7 +70,8 @@ SCgScene::SCgScene(QUndoStack *undoStack, QObject *parent) :
     mUndoStack(undoStack),
     mIsGridDrawn(false),
     mIsIdtfModelDirty(true),
-    mCursor(0,0)
+    mCursor(0,0),
+    mPreviousEditMode(Mode_Select)
 {
     mSceneModes.fill(0,(int)Mode_Count);
 
@@ -88,6 +95,9 @@ SCgScene::~SCgScene()
 
 void SCgScene::setEditMode(EditMode mode)
 {
+    if (mode < 0 || mode >= Mode_Count || !mSceneModes.at(mode))
+        return;
+
     if(mMode)
     {
         if(mMode->mode() != mode) {
@@ -141,8 +151,7 @@ void SCgScene::updateIdtfList()
         }
 
     mIdtfList.removeDuplicates();
-
-    //    mIsIdtfModelDirty = false;
+    mIsIdtfModelDirty = false;
 }
 
 QStringList SCgScene::idtfList()
@@ -282,72 +291,91 @@ SCgContour* SCgScene::createSCgContour(const QVector<QPointF> &points)
 
 SCgBaseCommand* SCgScene::deleteSelObjectsCommand(SCgBaseCommand* parentCmd, bool addToStack)
 {
-    QList<QGraphicsItem*> selObjects = selectedItems();
-    QList<QGraphicsItem*>::iterator it = selObjects.begin();
+    const QList<QGraphicsItem*> selObjects = selectedItems();
+    QList<SCgBaseCommand*> commands;
 
-    SCgBaseCommand *cmd = 0;
-
-    for (; it != selObjects.end(); ++it)
+    // QGraphicsScene's deletion can cascade from a node to its bus and
+    // incident arrows.  Collect commands first, then execute them as one
+    // macro so undo/redo covers every selected object.  (The old code put
+    // every command into a parent command but never called the children's
+    // redo(), so only the first object was actually deleted.)
+    for (QGraphicsItem *item : selObjects)
     {
-        // skip none sc.g-objects
-        if ( !SCgObject::isSCgObjectType((*it)->type()) )
+        if (!item || !SCgObject::isSCgObjectType(item->type()))
             continue;
 
-        SCgObject *obj = static_cast<SCgObject*>(*it);
+        SCgObject *obj = static_cast<SCgObject*>(item);
+        if (obj->isDead())
+            continue;
 
-        if (!cmd)
-            cmd = new SCgCommandObjectDelete(this, obj, parentCmd);
-        else
-            new SCgCommandObjectDelete(this, obj, cmd);
+        commands.append(new SCgCommandObjectDelete(this, obj, parentCmd));
     }
+
     // Delete points only if object is not deleted by previous operations
-    if(!cmd)
+    if (commands.isEmpty())
     {
         SCgPointObject* parent = 0;
         SCgPointObject::PointFVector newPoints;
         QList<int> delIndexes; //< list with indexes of points which will be deleted
 
-        for (it = selObjects.begin(); it != selObjects.end(); ++it)
+        for (QGraphicsItem *item : selObjects)
         {
-            // skip none Point items
-            if ( (*it)->type() != SCgPointGraphicsItem::Type)
+            if (!item || item->type() != SCgPointGraphicsItem::Type)
                 continue;
 
-            SCgPointGraphicsItem *item = static_cast<SCgPointGraphicsItem*>(*it);
+            SCgPointGraphicsItem *pointItem = static_cast<SCgPointGraphicsItem*>(item);
             if(!parent)
             {
-                parent = item->parentSCgPointObject();
+                parent = pointItem->parentSCgPointObject();
+                if (!parent)
+                    break;
                 newPoints = parent->points();
                 if(newPoints.size() < 2 || (parent->type() == SCgContour::Type && newPoints.size() < 3))
                     break; //If there are not enough points, we  should do nothing.
             }
-            //We expect, that at the same time only one SCgPointObject is editable.
-            Q_ASSERT(parent == item->parentSCgPointObject());
+            if (parent != pointItem->parentSCgPointObject())
+                continue;
 
-            delIndexes.push_back(item->pointIndex());
+            delIndexes.push_back(pointItem->pointIndex());
         }
         if(parent)
         {
             // Sort list in back order. Because after erasing item from vector, indexes
             // can be wrong. So we should delete in back order.
-            qSort(delIndexes.begin(), delIndexes.end(), qGreater<int>());
+            std::sort(delIndexes.begin(), delIndexes.end(), std::greater<int>());
 
             foreach(const int& index, delIndexes)
             {
                 int s = newPoints.size();
-                if(s > 2 && (parent->type() != SCgContour::Type || s > 3))//< another checking of points count
+                if (index >= 0 && index < s &&
+                    s > 2 && (parent->type() != SCgContour::Type || s > 3))//< another checking of points count
                     newPoints.erase(newPoints.begin()+index);
             }
 
             if(newPoints != parent->points())
-                cmd = new SCgCommandPointsChange(this, parent, newPoints, parentCmd);
+                commands.append(new SCgCommandPointsChange(this, parent, newPoints, parentCmd));
         }
     }
 
-    if(cmd && addToStack)
-        mUndoStack->push(cmd);
+    if (commands.isEmpty())
+        return 0;
 
-    return cmd;
+    if (!addToStack)
+    {
+        for (SCgBaseCommand *command : commands)
+        {
+            command->redo();
+            delete command;
+        }
+        return 0;
+    }
+
+    mUndoStack->beginMacro(tr("Delete objects"));
+    for (SCgBaseCommand *command : commands)
+        mUndoStack->push(command);
+    mUndoStack->endMacro();
+
+    return commands.last();
 }
 
 SCgBaseCommand* SCgScene::changeIdtfCommand(SCgObject *object, const QString &idtf, SCgBaseCommand* parentCmd, bool addToStack)
@@ -364,6 +392,12 @@ SCgBaseCommand* SCgScene::changeIdtfCommand(SCgObject *object, const QString &id
         SCgAlphabet &alphabet = SCgAlphabet::getInstance();
         bool typeChanged = false;
         QStringList splittedAlias = object->typeAlias().split("/");
+
+        // Malformed/empty aliases used to crash here with an out-of-range
+        // QStringList::at(1).  Normalize the alias to the expected shape.
+        while (splittedAlias.size() < 3)
+            splittedAlias.append("-");
+
         if (object->type() == SCgNode::Type || object->type() == SCgPair::Type)
         {
             if (idtf.startsWith('_') && splittedAlias.at(1) != alphabet.aliasFromConstCode(SCgAlphabet::Var))
@@ -374,19 +408,26 @@ SCgBaseCommand* SCgScene::changeIdtfCommand(SCgObject *object, const QString &id
         }
 
         // check possible node types
-        if (object->type() == SCgNode::Type)
+        if (object->type() == SCgNode::Type && splittedAlias.size() > 2)
         {
+            int structIndex = 2;
+            if (splittedAlias.size() > 3 &&
+                (splittedAlias.at(2) == "perm" ||
+                 splittedAlias.at(2) == "temp" ||
+                 splittedAlias.at(2) == "any"))
+                structIndex = 3;
+
             // role relation
             if (idtf.endsWith('\''))
             {
-                splittedAlias[2] = alphabet.aliasFromStructCode(SCgAlphabet::StructType_Role);
+                splittedAlias[structIndex] = alphabet.aliasFromStructCode(SCgAlphabet::StructType_Role);
                 typeChanged = true;
             }
 
             // binary relation
             if (idtf.endsWith('*'))
             {
-                splittedAlias[2] = alphabet.aliasFromStructCode(SCgAlphabet::StructType_Relation);
+                splittedAlias[structIndex] = alphabet.aliasFromStructCode(SCgAlphabet::StructType_Relation);
                 typeChanged = true;
             }
         }
@@ -492,8 +533,11 @@ void SCgScene::pasteCommand(QList<QGraphicsItem*> itemList, SCgContour* parent)
 
     QList<SCgObject*> objList;
     foreach (QGraphicsItem* item, itemList)
-        objList.append(static_cast<SCgObject*>(item));
-    mUndoStack->push(new SCgCommandInsert(this,objList,parent,0));
+        if (item && SCgObject::isSCgObjectType(item->type()))
+            objList.append(static_cast<SCgObject*>(item));
+
+    if (!objList.isEmpty())
+        mUndoStack->push(new SCgCommandInsert(this,objList,parent,0));
 
     setEditMode(mPreviousEditMode);
 }
@@ -504,9 +548,11 @@ void SCgScene::cloneCommand(QList<QGraphicsItem*> itemList, SCgContour* parent)
 
     QList<SCgObject*> objList;
     foreach (QGraphicsItem* item, itemList)
-        objList.append(static_cast<SCgObject*>(item));
+        if (item && SCgObject::isSCgObjectType(item->type()))
+            objList.append(static_cast<SCgObject*>(item));
 
-    mUndoStack->push(new SCgCommandClone(this,objList,parent,0));
+    if (!objList.isEmpty())
+        mUndoStack->push(new SCgCommandClone(this,objList,parent,0));
 
     setEditMode(mPreviousEditMode);
 }
@@ -518,95 +564,108 @@ SCgScene::EditMode SCgScene::previousMode() const {
 
 SCgBaseCommand* SCgScene::moveSelectedCommand(const ItemUndoInfo& undoInfo, SCgBaseCommand* parentCmd, bool addToStack)
 {
-    ItemUndoInfo::const_iterator it = undoInfo.begin();
     ObjectUndoInfo objUndoInfo;
-    SCgBaseCommand* cmd = 0;
+    QList<SCgBaseCommand*> commands;
 
-    for(;it != undoInfo.end(); ++it)
+    for (auto it = undoInfo.constBegin(); it != undoInfo.constEnd(); ++it)
     {
         QGraphicsItem* item = it.key();
+        if (!item)
+            continue;
 
-        // If SCgObject has moved then create SCgCommandObjectMove;
-        if(SCgObject::isSCgObjectType(item->type()))
+        if (SCgObject::isSCgObjectType(item->type()))
         {
-            //Temporary fix problem with node moving when node has a bus.
-            if(item->type() != SCgNode::Type || !undoInfo.contains(static_cast<SCgNode*>(item)->bus()))
+            // A node with a bus is moved through the bus; skip the duplicate
+            // node command (the old "temporary fix").
+            if (item->type() != SCgNode::Type ||
+                !undoInfo.contains(static_cast<SCgNode*>(item)->bus()))
                 objUndoInfo[item] = it.value();
-            // If PointItem has moved then create  SCgCommandPointMove command.
-        }else if(item->type() == SCgPointGraphicsItem::Type)
+        }
+        else if (item->type() == SCgPointGraphicsItem::Type)
         {
             SCgPointGraphicsItem* pointItem = static_cast<SCgPointGraphicsItem*>(item);
-            if(!cmd)
-                cmd = new SCgCommandPointMove(this, pointItem->parentSCgPointObject(),
-                                              pointItem->pointIndex(), it.value().first.second,
-                                              it.value().second.second, parentCmd);
-            else
-                new SCgCommandPointMove(this, pointItem->parentSCgPointObject(),
-                                        pointItem->pointIndex(), it.value().first.second,
-                                        it.value().second.second, cmd);
+            if (pointItem->parentSCgPointObject())
+                commands.append(new SCgCommandPointMove(this, pointItem->parentSCgPointObject(),
+                                                        pointItem->pointIndex(),
+                                                        it.value().first.second,
+                                                        it.value().second.second,
+                                                        parentCmd));
         }
-
-        // If Incidence point has moved then
-        else if(item->type() == SCgIncidentPointGraphicsItem::Type)
+        else if (item->type() == SCgIncidentPointGraphicsItem::Type)
         {
             SCgIncidentPointGraphicsItem* i_item = static_cast<SCgIncidentPointGraphicsItem*>(item);
-            if(i_item->canBeFixed())
-            {
-                SCgPointObject* p = i_item->parentSCgPointObject();
-                SCgPointObject::IncidentRole role = i_item->role();
-                SCgObject* oldObject = p->objectWithRole(role);
-                SCgObject* newObject = i_item->objectAtPoint();
-                const QPointF& oldPoint = it.value().first.second;
-                const QPointF& newPoint = it.value().second.second;
+            if (!i_item->canBeFixed())
+                continue;
 
-                // If state really changed, then create command.
-                if(newObject->type() != SCgNode::Type || oldObject != newObject)
-                {
-                    if(oldObject != newObject || oldPoint != newPoint)
-                    {
-                        if(!cmd)
-                            cmd = new SCgCommandChangeIncedentObject(this, p, role, newObject, newPoint, parentCmd);
-                        else
-                            new SCgCommandChangeIncedentObject(this, p, role, newObject, newPoint, cmd);
-                    }
-                }
-            }
+            SCgPointObject* p = i_item->parentSCgPointObject();
+            if (!p || p->isDead())
+                continue;
+
+            SCgPointObject::IncidentRole role = i_item->role();
+            SCgObject* oldObject = p->objectWithRole(role);
+            SCgObject* newObject = i_item->objectAtPoint();
+            if (!newObject)
+                continue;
+
+            const QPointF& oldPoint = it.value().first.second;
+            const QPointF& newPoint = it.value().second.second;
+
+            if ((newObject->type() != SCgNode::Type || oldObject != newObject) &&
+                (oldObject != newObject || oldPoint != newPoint))
+                commands.append(new SCgCommandChangeIncedentObject(this, p, role,
+                                                                   newObject, newPoint, parentCmd));
         }
         else if (item->type() == SCgTextItem::Type || item->type() == SCgNodeTextItem::Type)
         {
-            if(!cmd)
-                cmd = new SCgCommandIdtfMove(static_cast<SCgObject*>(item->parentItem()),
-                                             this,
-                                             it.value().first.second,
-                                             it.value().second.second);
-            else
-                new SCgCommandIdtfMove(static_cast<SCgObject*>(item->parentItem()),
-                                       this,
-                                       it.value().first.second,
-                                       it.value().second.second);
+            SCgObject *textOwner = dynamic_cast<SCgObject*>(item->parentItem());
+            if (!textOwner)
+                continue;
+
+            commands.append(new SCgCommandIdtfMove(textOwner, this,
+                                                   it.value().first.second,
+                                                   it.value().second.second,
+                                                   parentCmd));
         }
     }
 
-    if(!objUndoInfo.empty())
+    if (!objUndoInfo.isEmpty())
+        commands.prepend(new SCgCommandSelectedObjectMove(this, objUndoInfo, parentCmd));
+
+    if (commands.isEmpty())
+        return 0;
+
+    if (!addToStack)
     {
-        if(!cmd)
-            cmd = new SCgCommandSelectedObjectMove(this, objUndoInfo, parentCmd);
-        else
-            new SCgCommandSelectedObjectMove(this, objUndoInfo, cmd);
+        for (SCgBaseCommand *command : commands)
+        {
+            command->redo();
+            delete command;
+        }
+        return 0;
     }
 
-    if(cmd && addToStack)
-        mUndoStack->push(cmd);
+    mUndoStack->beginMacro(tr("Move objects"));
+    for (SCgBaseCommand *command : commands)
+        mUndoStack->push(command);
+    mUndoStack->endMacro();
 
-    return cmd;
+    return commands.first();
 }
 
 
 SCgBaseCommand* SCgScene::addPointCommand(SCgPointObject* obj, const QPointF& point, SCgBaseCommand* parentCmd, bool addToStack)
 {
+    if (!obj)
+        return 0;
+
     SCgPointObject::PointFVector oldPoints = obj->scenePoints();
+    if (oldPoints.size() < 2)
+        return 0;
+
     SCgPointObject::PointFVector newPoints = oldPoints;
     int i = SCgPointObject::indexForPoint(oldPoints, point, obj->type() == SCgContour::Type ? true : false);
+    if (i < 0)
+        i = oldPoints.size();
     newPoints.insert(i, point);
 
     SCgBaseCommand* cmd = new SCgCommandPointsChange(this, obj, newPoints, parentCmd);
@@ -759,26 +818,50 @@ void SCgScene::setDrawGrid(bool draw, QColor color, int xStep, int yStep)
 
 void SCgScene::drawBackground(QPainter* painter, const QRectF& rect)
 {
-    if(mIsGridDrawn)
+    // Always paint the background brush first; the original code skipped it
+    // when the grid was enabled, which made dark themes look broken.
+    QGraphicsScene::drawBackground(painter, rect);
+
+    if (!mIsGridDrawn || mXStep <= 0 || mYStep <= 0)
+        return;
+
+    // A dot grid is much calmer than a full line grid and does not fight with
+    // the arrows.  Skip drawing when zoomed far out to keep panning smooth.
+    const qreal columns = rect.width() / mXStep;
+    const qreal rows = rect.height() / mYStep;
+    if (columns * rows > 20000)
+        return;
+
+    const qreal left = int(rect.left()) - (int(rect.left()) % mXStep);
+    const qreal top = int(rect.top()) - (int(rect.top()) % mYStep);
+
+    QVector<QPointF> minorPoints;
+    QVector<QPointF> majorPoints;
+    minorPoints.reserve(int(columns * rows));
+    majorPoints.reserve(int(columns * rows / 25) + 1);
+
+    for (qreal x = left; x < rect.right(); x += mXStep)
     {
-        qreal left = int(rect.left()) - (int(rect.left()) % mXStep);
-        qreal top = int(rect.top()) - (int(rect.top()) % mYStep);
-
-        painter->setPen(mGridColor);
-
-        QVector<QLineF> linesX;
-        for (qreal x = left; x < rect.right(); x += mXStep)
-            linesX.append(QLineF(x, rect.top(), x, rect.bottom()));
-
-        QVector<QLineF> linesY;
         for (qreal y = top; y < rect.bottom(); y += mYStep)
-            linesY.append(QLineF(rect.left(), y, rect.right(), y));
-
-        painter->drawLines(linesX);
-        painter->drawLines(linesY);
+        {
+            // A slightly stronger dot every 5 cells gives a sense of scale.
+            const bool major = qAbs(qRound(x / mXStep)) % 5 == 0
+                    && qAbs(qRound(y / mYStep)) % 5 == 0;
+            if (major)
+                majorPoints.append(QPointF(x, y));
+            else
+                minorPoints.append(QPointF(x, y));
+        }
     }
-    else
-        QGraphicsScene::drawBackground(painter, rect);
+
+    painter->save();
+    QColor minor = mGridColor;
+    minor.setAlpha(110);
+    painter->setPen(QPen(minor, 1.2));
+    painter->drawPoints(minorPoints.constData(), minorPoints.size());
+    painter->setPen(QPen(mGridColor, 1.9));
+    painter->drawPoints(majorPoints.constData(), majorPoints.size());
+    painter->restore();
 }
 
 
@@ -882,23 +965,353 @@ SCgObject* SCgScene::find(const QString &ttf, FindFlags flg)
     return result;
 }
 
+namespace {
+
+QJsonArray pointToJson(const QPointF &point)
+{
+    QJsonArray array;
+    array.append(point.x());
+    array.append(point.y());
+    return array;
+}
+
+QPointF pointFromJson(const QJsonValue &value)
+{
+    const QJsonArray array = value.toArray();
+    if (array.size() < 2)
+        return QPointF();
+    return QPointF(array.at(0).toDouble(), array.at(1).toDouble());
+}
+
+QJsonArray pointsToJson(const QVector<QPointF> &points)
+{
+    QJsonArray array;
+    for (const QPointF &point : points)
+        array.append(pointToJson(point));
+    return array;
+}
+
+QVector<QPointF> pointsFromJson(const QJsonValue &value)
+{
+    QVector<QPointF> points;
+    const QJsonArray array = value.toArray();
+    for (const QJsonValue &item : array)
+        points.append(pointFromJson(item));
+    return points;
+}
+
+QString objectUid(const SCgObject *object)
+{
+    return object ? object->uid().toString(QUuid::WithoutBraces) : QString();
+}
+
+QJsonObject contentToJson(SCgNode *node)
+{
+    QJsonObject content;
+    SCgContent::ContInfo info;
+    node->contentInfo(info);
+
+    content["type"] = int(info.type);
+    content["mime"] = info.mimeType;
+    content["file"] = info.fileName;
+    content["visible"] = node->isContentVisible();
+
+    if (info.type == SCgContent::Data)
+        content["data"] = QString::fromLatin1(info.data.toByteArray().toBase64());
+    else if (info.type != SCgContent::Empty)
+        content["data"] = info.data.toString();
+
+    return content;
+}
+
+} // namespace
+
+QByteArray SCgScene::serializeState() const
+{
+    QJsonObject root;
+    root["format"] = "kbe-state";
+    root["version"] = 2;
+
+    QList<QJsonObject> serializedObjects;
+    const QList<QGraphicsItem*> allItems = items();
+
+    for (QGraphicsItem *item : allItems)
+    {
+        if (!item || !SCgObject::isSCgObjectType(item->type()))
+            continue;
+
+        SCgObject *object = static_cast<SCgObject*>(item);
+        if (object->isDead() || object->parentItem())
+            continue;
+
+        QJsonObject json;
+        json["uid"] = objectUid(object);
+        json["type_alias"] = object->typeAlias();
+        json["idtf"] = object->idtfValue();
+
+        if (SCgObject *parent = dynamic_cast<SCgObject*>(object->parentItem()))
+            json["parent"] = objectUid(parent);
+
+        switch (object->type())
+        {
+        case SCgNode::Type:
+        {
+            SCgNode *node = static_cast<SCgNode*>(object);
+            json["kind"] = "node";
+            json["x"] = node->scenePos().x();
+            json["y"] = node->scenePos().y();
+            json["idtf_pos"] = int(node->idtfPos());
+            json["content"] = contentToJson(node);
+            break;
+        }
+        case SCgContour::Type:
+        {
+            SCgContour *contour = static_cast<SCgContour*>(object);
+            json["kind"] = "contour";
+            json["points"] = pointsToJson(contour->scenePoints());
+            json["color_back"] = contour->colorBack().name(QColor::HexArgb);
+            break;
+        }
+        case SCgBus::Type:
+        {
+            SCgBus *bus = static_cast<SCgBus*>(object);
+            json["kind"] = "bus";
+            json["owner"] = objectUid(bus->owner());
+            json["points"] = pointsToJson(bus->scenePoints());
+            break;
+        }
+        case SCgPair::Type:
+        {
+            SCgPair *pair = static_cast<SCgPair*>(object);
+            json["kind"] = "pair";
+            json["begin"] = objectUid(pair->beginObject());
+            json["end"] = objectUid(pair->endObject());
+            json["begin_dot"] = double(pair->beginDot());
+            json["end_dot"] = double(pair->endDot());
+            json["points"] = pointsToJson(pair->scenePoints());
+            break;
+        }
+        default:
+            continue;
+        }
+
+        serializedObjects.append(json);
+    }
+
+    // QGraphicsScene::items() order depends on stacking and is not stable
+    // across processes.  Sort by UUID so snapshots are byte-for-byte stable,
+    // which makes collaboration diffs and tests deterministic.
+    std::sort(serializedObjects.begin(), serializedObjects.end(),
+              [](const QJsonObject &a, const QJsonObject &b) {
+        return a.value("uid").toString() < b.value("uid").toString();
+    });
+
+    QJsonArray objects;
+    for (const QJsonObject &object : serializedObjects)
+        objects.append(object);
+
+    root["objects"] = objects;
+    return QJsonDocument(root).toJson(QJsonDocument::Compact);
+}
+
+bool SCgScene::applyState(const QByteArray &state, QString *error)
+{
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(state, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject())
+    {
+        if (error)
+            *error = parseError.errorString();
+        return false;
+    }
+
+    const QJsonObject root = document.object();
+    if (root.value("format").toString() != QStringLiteral("kbe-state") ||
+        !root.value("objects").isArray())
+    {
+        if (error)
+            *error = tr("Unsupported collaboration document format");
+        return false;
+    }
+
+    const QJsonArray objects = root.value("objects").toArray();
+
+    // A remote state replaces the document.  Undo history belongs to the old
+    // document and must be discarded together with its detached objects.
+    if (mMode)
+        mMode->clean();
+
+    if (mUndoStack)
+        mUndoStack->clear();
+
+    clearSelection();
+
+    const QList<QGraphicsItem*> oldItems = items();
+    for (QGraphicsItem *item : oldItems)
+    {
+        if (!item || item->parentItem() || !SCgObject::isSCgObjectType(item->type()))
+            continue;
+        delete item;
+    }
+
+    mIsIdtfModelDirty = true;
+
+    QMap<QString, SCgObject*> byUid;
+    QMap<QString, QString> parents;
+    QList<QJsonObject> pairs;
+    QList<QJsonObject> buses;
+
+    // Pass 1: nodes and contours.
+    for (const QJsonValue &value : objects)
+    {
+        const QJsonObject json = value.toObject();
+        const QString kind = json.value("kind").toString();
+        const QString uid = json.value("uid").toString();
+        if (uid.isEmpty())
+            continue;
+
+        if (kind == "node")
+        {
+            SCgNode *node = createSCgNode(QPointF(json.value("x").toDouble(),
+                                                 json.value("y").toDouble()));
+            node->setUid(QUuid(uid));
+            node->setTypeAlias(json.value("type_alias").toString("node/const/general"));
+            node->setIdtfValue(json.value("idtf").toString());
+            node->setIdtfPos(SCgNode::IdentifierPosition(json.value("idtf_pos").toInt()));
+
+            const QJsonObject content = json.value("content").toObject();
+            if (!content.isEmpty())
+            {
+                const int type = content.value("type").toInt();
+                QVariant data;
+                if (type == int(SCgContent::Data))
+                    data = QVariant(QByteArray::fromBase64(content.value("data").toString().toLatin1()));
+                else if (type != int(SCgContent::Empty))
+                    data = QVariant(content.value("data").toString());
+
+                node->setContent(content.value("mime").toString(), data,
+                                 content.value("file").toString(),
+                                 SCgContent::ContType(type));
+                if (content.value("visible").toBool() && type != int(SCgContent::Empty))
+                    node->showContent();
+            }
+
+            byUid[uid] = node;
+            if (json.contains("parent"))
+                parents[uid] = json.value("parent").toString();
+        }
+        else if (kind == "contour")
+        {
+            const QVector<QPointF> points = pointsFromJson(json.value("points"));
+            if (points.size() < 3)
+                continue;
+
+            SCgContour *contour = createSCgContour(points);
+            contour->setUid(QUuid(uid));
+            contour->setTypeAlias(json.value("type_alias").toString("contour"));
+            contour->setIdtfValue(json.value("idtf").toString());
+            contour->setColorBack(QColor(json.value("color_back").toString("#66aaff88")));
+
+            byUid[uid] = contour;
+            if (json.contains("parent"))
+                parents[uid] = json.value("parent").toString();
+        }
+        else if (kind == "bus")
+            buses.append(json);
+        else if (kind == "pair")
+            pairs.append(json);
+    }
+
+    // Pass 2: buses (owner must already exist).
+    for (const QJsonObject &json : buses)
+    {
+        const QString uid = json.value("uid").toString();
+        if (uid.isEmpty())
+            continue;
+        SCgNode *owner = dynamic_cast<SCgNode*>(byUid.value(json.value("owner").toString(), 0));
+        const QVector<QPointF> points = pointsFromJson(json.value("points"));
+        if (points.size() < 2)
+            continue;
+
+        SCgBus *bus = createSCgBus(points, owner);
+        bus->setUid(QUuid(uid));
+        bus->setTypeAlias(json.value("type_alias").toString("bus"));
+        bus->setIdtfValue(json.value("idtf").toString());
+
+        byUid[uid] = bus;
+        if (json.contains("parent"))
+            parents[uid] = json.value("parent").toString();
+    }
+
+    // Pass 3: pairs (endpoints must already exist).
+    for (const QJsonObject &json : pairs)
+    {
+        const QString uid = json.value("uid").toString();
+        if (uid.isEmpty())
+            continue;
+        SCgObject *begin = byUid.value(json.value("begin").toString(), 0);
+        SCgObject *end = byUid.value(json.value("end").toString(), 0);
+        if (!begin || !end || begin == end)
+            continue;
+
+        const QVector<QPointF> points = pointsFromJson(json.value("points"));
+        SCgPair *pair = createSCgPair(begin, end, points);
+        pair->setUid(QUuid(uid));
+        pair->setTypeAlias(json.value("type_alias").toString("pair/const/pos/perm/orient/accessory"));
+        pair->setIdtfValue(json.value("idtf").toString());
+        pair->setBeginDot(float(json.value("begin_dot").toDouble()));
+        pair->setEndDot(float(json.value("end_dot").toDouble()));
+
+        byUid[uid] = pair;
+        if (json.contains("parent"))
+            parents[uid] = json.value("parent").toString();
+    }
+
+    // Pass 4: parent contours.  Positions are mapped by SCgObject::itemChange.
+    for (auto it = parents.constBegin(); it != parents.constEnd(); ++it)
+    {
+        SCgObject *object = byUid.value(it.key(), 0);
+        SCgObject *parent = byUid.value(it.value(), 0);
+        if (object && parent && object != parent)
+            object->setParentItem(parent);
+    }
+
+    // Refit every pair after the hierarchy has been restored.
+    for (SCgObject *object : byUid)
+        if (object->type() == SCgPair::Type)
+            object->positionChanged();
+
+    update();
+    return true;
+}
+
 void SCgScene::dropEvent(QGraphicsSceneDragDropEvent *event)
 {
+    if (!event->mimeData()->hasUrls() || event->mimeData()->urls().isEmpty())
+    {
+        event->ignore();
+        return;
+    }
+
     // get only the first file
     QString fileName = event->mimeData()->urls().at(0).toLocalFile();
-    QString ext = fileName.mid(fileName.lastIndexOf(".") + 1);
+    if (fileName.isEmpty())
+    {
+        event->ignore();
+        return;
+    }
+
+    QString ext = fileName.mid(fileName.lastIndexOf(".") + 1).toLower();
     QMap<QString, SCgContentFactory::MimeAndSCgTypes> ext2MIME = SCgContentFactory::registeredExtentions2MIME();
-    QList<QString> list = ext2MIME.keys();
-    if (list.contains(ext))
+    if (ext2MIME.contains(ext))
     {
         QGraphicsItem *item = itemAt(event->scenePos());
         SCgContour *parentContour = 0;
         SCgNode *node = 0;
+
         // check if we have a contour object under cursor
         if (!item)
-        {
             createNodeCommand(event->scenePos(), 0);
-        }
         else if (item->type() == SCgContour::Type)
         {
             parentContour = dynamic_cast<SCgContour*>(item);
@@ -906,9 +1319,22 @@ void SCgScene::dropEvent(QGraphicsSceneDragDropEvent *event)
         }
 
         item = itemAt(event->scenePos());
+        if (!item)
+        {
+            event->ignore();
+            return;
+        }
+
         // check item we have a proxy widget under cursor
-        if (item->type() == QGraphicsProxyWidget::Type) item = item->parentItem();
+        if (item->type() == QGraphicsProxyWidget::Type)
+            item = item->parentItem();
         node = qgraphicsitem_cast<SCgNode*>(item);
+        if (!node)
+        {
+            event->ignore();
+            return;
+        }
+
         QString MIMEType = ext2MIME.value(ext).first;
         SCgContent::ContType cType = ext2MIME.value(ext).second;
         QFile file(fileName);
@@ -921,20 +1347,21 @@ void SCgScene::dropEvent(QGraphicsSceneDragDropEvent *event)
     }
     else {
         QMessageBox::information(0,
-                                 tr("Unsupported extention"),
-                                 tr("Current file's extention doesn't supported"));
+                                 tr("Unsupported extension"),
+                                 tr("This file extension is not supported"));
         event->ignore();
     }
 }
 
 void SCgScene::ensureSelectedItemVisible()
 {
-    if (!selectedItems().isEmpty())
-        views().at(0)->ensureVisible(selectedItems().at(0));
+    if (!selectedItems().isEmpty() && !views().isEmpty())
+        views().first()->ensureVisible(selectedItems().first());
 }
 
 QGraphicsItem* SCgScene::itemAt(const QPointF & point) const
 {
-    Q_ASSERT(views().size() > 0);
+    if (views().isEmpty())
+        return 0;
     return QGraphicsScene::itemAt(point, views().first()->transform());
 }

@@ -7,13 +7,20 @@
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 
+#include "apptheme.h"
 #include "config.h"
+#include "welcomewidget.h"
 
 #include "interfaces/editorinterface.h"
 #include "pluginmanager.h"
 #include "guidedialog.h"
 #include "newfiledialog.h"
 #include "settingsdialog.h"
+
+#include "collaboration/collabclient.h"
+#include "collaboration/collabdialog.h"
+#include "collaboration/collabserver.h"
+#include "interfaces/iconpainter.h"
 
 #include "version.h"
 
@@ -35,6 +42,13 @@
 #include <QSettings>
 #include <QDockWidget>
 #include <QMimeData>
+#include <QInputDialog>
+#include <QStackedWidget>
+#include <QStatusBar>
+#include <QActionGroup>
+#include <QApplication>
+#include <QClipboard>
+#include <QUrlQuery>
 
 MainWindow* MainWindow::mInstance = 0;
 
@@ -53,6 +67,13 @@ MainWindow::MainWindow(QWidget *parent)
     , mLastActiveWindow(0)
     , mToolBarFile(0)
     , mToolBarEdit(0)
+    , mCollabServer(0)
+    , mCollabClient(0)
+    , mCollabDialog(0)
+    , mCollabEditor(0)
+    , mStatusTheme(0)
+    , mStatusCollab(0)
+    , mThemeAction(0)
 {
     ui->setupUi(this);
 
@@ -63,7 +84,20 @@ MainWindow::MainWindow(QWidget *parent)
     connect(mTabWidget, SIGNAL(tabsUpdate()), this, SLOT(onUpdateMenu()));
     connect(mTabWidget, SIGNAL(currentChanged(int)), this, SLOT(onUpdateMenu()));
 
-    setCentralWidget(mTabWidget);
+    mWelcome = new WelcomeWidget(this);
+    mWelcome->setVersion(VERSION.toString() + " · " + BUILD_REVISION);
+    connect(mWelcome, &WelcomeWidget::newDocumentRequested, this, &MainWindow::onFileNew);
+    connect(mWelcome, &WelcomeWidget::openDocumentRequested, this, [this]() { onFileOpen(); });
+    connect(mWelcome, &WelcomeWidget::collaborationRequested, this, &MainWindow::onCollaboration);
+    connect(mWelcome, &WelcomeWidget::recentDocumentRequested, this, [this](const QString &file) {
+        if (!file.isEmpty())
+            load(file);
+    });
+
+    mCentralStack = new QStackedWidget(this);
+    mCentralStack->addWidget(mWelcome);
+    mCentralStack->addWidget(mTabWidget);
+    setCentralWidget(mCentralStack);
 
     connect(mTabWidget, SIGNAL(currentChanged(int)),
             SLOT(subWindowHasChanged(int)), Qt::AutoConnection);
@@ -73,6 +107,21 @@ MainWindow::MainWindow(QWidget *parent)
     // creating actions
     createActions();
     createToolBars();
+    createModernMenus();
+
+    mStatusTheme = new QLabel(this);
+    mStatusCollab = new QLabel(this);
+    statusBar()->addPermanentWidget(mStatusCollab);
+    statusBar()->addPermanentWidget(mStatusTheme);
+    mStatusTheme->setText(AppTheme::name(AppTheme::currentTheme()));
+    mStatusCollab->setText(tr("Offline"));
+    statusBar()->showMessage(tr("Ready"), 3000);
+
+    connect(mTabWidget, &ExtendedTabWidget::tabsUpdate, this, &MainWindow::updateWelcomePage);
+    updateWelcomePage();
+
+    // Keep collaboration state in sync with document changes.
+    connect(mTabWidget, SIGNAL(currentChanged(int)), this, SLOT(onUpdateMenu()));
 
     onUpdateMenu();
     updateRecentFileActions();
@@ -86,27 +135,65 @@ MainWindow::MainWindow(QWidget *parent)
     mBlurEffect->setEnabled(false);
     setGraphicsEffect(mBlurEffect);
 
-    // restore geometry from settings
+    // restore geometry from settings; keep a comfortable minimum size
     QSettings settings;
     restoreGeometry(settings.value(Config::settingsMainWindowGeometry).toByteArray());
+    setMinimumSize(960, 640);
+    if (width() < 1000 || height() < 660)
+        resize(1120, 720);
 
     setAcceptDrops(true);
 
     mSettingsDialog = new SettingsDialog(this);
     mSettingsDialog->initialize();
+    connect(mSettingsDialog, &SettingsDialog::gridVisibilityChanged, this, [this](bool visible) {
+        for (QWidget *widget : mTabWidget->subWindowList())
+            if (EditorInterface *editor = mWidget2EditorInterface.value(widget))
+                editor->setGridVisible(visible);
+    });
+    connect(mSettingsDialog, &SettingsDialog::themeChanged, this, [this](bool dark) {
+        if (mThemeAction && mThemeAction->isChecked() != dark)
+            mThemeAction->setChecked(dark);
+        if (mStatusTheme)
+            mStatusTheme->setText(AppTheme::name(AppTheme::currentTheme()));
+        if (mToolBarFile)
+        {
+            for (QAction *action : mToolBarFile->actions())
+            {
+                const QString iconName = action->property("iconName").toString();
+                if (!iconName.isEmpty())
+                    action->setIcon(getIcon(iconName));
+            }
+        }
+        for (QWidget *widget : mTabWidget->subWindowList())
+            if (EditorInterface *editor = mWidget2EditorInterface.value(widget))
+                editor->applyTheme();
+    });
 }
 
 
 MainWindow::~MainWindow()
 {
+    if (mCollabServer)
+        mCollabServer->stop();
+    delete mCollabDialog;
+    mCollabDialog = 0;
+
+    if (mCollabClient)
+        mCollabClient->leave();
+
+    // mTabWidget and mWelcome are owned by mCentralStack, which is the
+    // central widget of this window and is destroyed by QMainWindow.
     delete mBlurEffect;
     delete mToolBarFile;
     delete mToolBarEdit;
     delete ui;
-    delete mTabWidget;
 
-    PluginManager::instance()->shutdown();
-    delete PluginManager::instance();
+    if (PluginManager::instance())
+    {
+        PluginManager::instance()->shutdown();
+        delete PluginManager::instance();
+    }
 }
 
 void MainWindow::createToolBars()
@@ -131,15 +218,20 @@ void MainWindow::createToolBars()
 
 void MainWindow::createActions()
 {
-    ui->actionNew->setIcon(QIcon::fromTheme("document-new", getIcon("document-new.png")));
-    ui->actionNew_Project->setIcon(QIcon::fromTheme("document-new", getIcon("document-new.png")));
-    ui->actionOpen->setIcon(QIcon::fromTheme("document-open", getIcon("document-open.png")));
-    ui->actionOpen_Project->setIcon(QIcon::fromTheme("document-open", getIcon("document-open.png")));
-    ui->actionSave->setIcon(QIcon::fromTheme("document-save", getIcon("document-save.png")));
-    ui->actionSave_as->setIcon(QIcon::fromTheme("document-save-as", getIcon("document-save-as.png")));
-    ui->actionSave_Project->setIcon(QIcon::fromTheme("document-save", getIcon("document-save-as.png")));
-    ui->actionClose->setIcon(QIcon::fromTheme("window-close", getIcon("window-close.png")));
-    ui->actionExit->setIcon(QIcon::fromTheme("application-exit", getIcon("application-exit.png")));
+    ui->actionNew->setIcon(getIcon("document-new.png"));
+    ui->actionNew->setProperty("iconName", "document-new.png");
+    ui->actionNew_Project->setIcon(getIcon("document-new.png"));
+    ui->actionOpen->setIcon(getIcon("document-open.png"));
+    ui->actionOpen->setProperty("iconName", "document-open.png");
+    ui->actionOpen_Project->setIcon(getIcon("document-open.png"));
+    ui->actionSave->setIcon(getIcon("document-save.png"));
+    ui->actionSave->setProperty("iconName", "document-save.png");
+    ui->actionSave_as->setIcon(getIcon("document-save-as.png"));
+    ui->actionSave_as->setProperty("iconName", "document-save-as.png");
+    ui->actionSave_Project->setIcon(getIcon("document-save-as.png"));
+    ui->actionClose->setIcon(getIcon("window-close.png"));
+    ui->actionClose->setProperty("iconName", "window-close.png");
+    ui->actionExit->setIcon(getIcon("application-exit.png"));
 
     ui->actionAbout->setIcon(QIcon::fromTheme("help-browser", getIcon("help-browser.png")));
     ui->actionFeedback->setIcon(QIcon::fromTheme("mail", getIcon("mail.png")));
@@ -151,9 +243,9 @@ void MainWindow::createActions()
     connect(ui->actionSave_all, SIGNAL(triggered()), this, SLOT(onFileSaveAll()));
     connect(ui->actionTo_image, SIGNAL(triggered()), this, SLOT(onFileExportToImage()));
 
-    connect(ui->actionClose_All, SIGNAL(triggered()), mTabWidget, SLOT(closeAllDocuments()) );
-    connect(ui->actionClose, SIGNAL(triggered()), mTabWidget, SLOT(close()));
-    connect(ui->actionClose_Others, SIGNAL(triggered()), mTabWidget, SLOT(closeOtherDocuments()));
+    connect(ui->actionClose_All, SIGNAL(triggered()), mTabWidget, SLOT(onCloseAllDocuments()) );
+    connect(ui->actionClose, SIGNAL(triggered()), mTabWidget, SLOT(onClose()));
+    connect(ui->actionClose_Others, SIGNAL(triggered()), mTabWidget, SLOT(onCloseOtherDocuments()));
     connect(ui->actionClose, SIGNAL(triggered()), this, SLOT(onUpdateMenu()));
     connect(ui->actionClose_Others, SIGNAL(triggered()), this, SLOT(onUpdateMenu()));
     connect(ui->actionExit, SIGNAL(triggered()), this, SLOT(onFileExit()));
@@ -189,13 +281,301 @@ void MainWindow::updateEvent(EditorInterface *editor, EditEvents event)
     case ContentSaved:
         onUpdateMenu();
         updateWindowTitle();
+        updateWelcomePage();
+        if (event != ContentSaved)
+        {
+            if (mCollabServer)
+                mCollabServer->notifyLocalChange();
+            if (mCollabClient)
+                mCollabClient->notifyLocalChange();
+        }
         break;
     }
 }
 
+void MainWindow::createModernMenus()
+{
+    QMenu *liveMenu = menuBar()->addMenu(tr("&Live"));
+    QAction *startLive = liveMenu->addAction(tr("Start / join live session…"));
+    startLive->setIcon(getIcon("live"));
+    startLive->setShortcut(QKeySequence("Ctrl+Shift+L"));
+    connect(startLive, &QAction::triggered, this, &MainWindow::onCollaboration);
+
+    QAction *copyLink = liveMenu->addAction(tr("Copy invite link"));
+    connect(copyLink, &QAction::triggered, this, &MainWindow::onCopyInviteLink);
+
+    QAction *stopLive = liveMenu->addAction(tr("Stop live session"));
+    connect(stopLive, &QAction::triggered, this, &MainWindow::onStopCollaboration);
+
+    QMenu *viewMenu = menuBar()->addMenu(tr("&View"));
+    QAction *themeAction = viewMenu->addAction(tr("Dark theme"));
+    themeAction->setCheckable(true);
+    themeAction->setChecked(AppTheme::isDark());
+    mThemeAction = themeAction;
+    connect(themeAction, &QAction::toggled, this, [this](bool dark) {
+        AppTheme::setTheme(dark ? AppTheme::Dark : AppTheme::Light);
+        if (mStatusTheme)
+            mStatusTheme->setText(AppTheme::name(AppTheme::currentTheme()));
+
+        // Let every editor refresh its palette-dependent scene styling.
+        for (QWidget *widget : mTabWidget->subWindowList())
+            if (EditorInterface *editor = mWidget2EditorInterface.value(widget))
+                editor->applyTheme();
+
+        if (mToolBarFile)
+        {
+            for (QAction *action : mToolBarFile->actions())
+            {
+                const QString iconName = action->property("iconName").toString();
+                if (!iconName.isEmpty())
+                    action->setIcon(getIcon(iconName));
+            }
+        }
+    });
+
+    QAction *gridAction = viewMenu->addAction(tr("Show grid"));
+    gridAction->setCheckable(true);
+    gridAction->setChecked(QSettings().value("/kbe/Appearance/Grid", true).toBool());
+    connect(gridAction, &QAction::toggled, this, [this](bool visible) {
+        QSettings().setValue("/kbe/Appearance/Grid", visible);
+        for (QWidget *widget : mTabWidget->subWindowList())
+            if (EditorInterface *editor = mWidget2EditorInterface.value(widget))
+                editor->setGridVisible(visible);
+    });
+
+    viewMenu->addSeparator();
+    QAction *settingsAction = viewMenu->addAction(tr("Appearance & settings…"));
+    connect(settingsAction, &QAction::triggered, this, &MainWindow::onViewSettings);
+
+    // Keep the familiar File/Tools/Help order but place Live and View before
+    // Help, where users expect them.
+    QAction *helpAction = ui->menuHelp->menuAction();
+    menuBar()->removeAction(liveMenu->menuAction());
+    menuBar()->removeAction(viewMenu->menuAction());
+    menuBar()->insertMenu(helpAction, liveMenu);
+    menuBar()->insertMenu(helpAction, viewMenu);
+}
+
+void MainWindow::updateWelcomePage()
+{
+    if (!mWelcome || !mCentralStack)
+        return;
+
+    QSettings settings;
+    mWelcome->setRecentFiles(settings.value(Config::settingsRecentFileList).toStringList());
+    mCentralStack->setCurrentWidget(mTabWidget->count() == 0 ? static_cast<QWidget*>(mWelcome)
+                                                            : static_cast<QWidget*>(mTabWidget));
+}
+
+void MainWindow::ensureCollaborationObjects()
+{
+    if (!mCollabServer)
+    {
+        mCollabServer = new CollabServer(this);
+        connect(mCollabServer, &CollabServer::participantsChanged,
+                this, &MainWindow::updateCollabStatus);
+        connect(mCollabServer, &CollabServer::stateApplied, this, [this](bool ok) {
+            if (!ok)
+                statusBar()->showMessage(tr("Could not apply a remote change"), 5000);
+            updateCollabStatus();
+        });
+    }
+
+    if (!mCollabClient)
+    {
+        mCollabClient = new CollabClient(this);
+        connect(mCollabClient, &CollabClient::connected, this, &MainWindow::updateCollabStatus);
+        connect(mCollabClient, &CollabClient::disconnected, this, &MainWindow::updateCollabStatus);
+        connect(mCollabClient, &CollabClient::participantsChanged,
+                this, &MainWindow::updateCollabStatus);
+        connect(mCollabClient, &CollabClient::stateApplied, this, [this](bool ok) {
+            if (!ok)
+                statusBar()->showMessage(tr("Could not apply the remote document"), 5000);
+        });
+        connect(mCollabClient, &CollabClient::errorOccurred, this, [this](const QString &message) {
+            statusBar()->showMessage(tr("Live session: %1").arg(message), 6000);
+        });
+    }
+}
+
+void MainWindow::updateCollabStatus()
+{
+    if (!mStatusCollab)
+        return;
+
+    if (mCollabServer && mCollabServer->isRunning())
+    {
+        mStatusCollab->setText(tr("Hosting · %1").arg(mCollabServer->code()));
+        mStatusCollab->setStyleSheet(QString("color:%1;font-weight:600;").arg(AppTheme::accent().name()));
+    }
+    else if (mCollabClient && mCollabClient->isConnected())
+    {
+        mStatusCollab->setText(tr("Live · %1").arg(mCollabClient->code()));
+        mStatusCollab->setStyleSheet(QString("color:%1;font-weight:600;").arg(AppTheme::accent().name()));
+    }
+    else if (mCollabClient && mCollabClient->isJoined())
+    {
+        mStatusCollab->setText(tr("Connecting…"));
+        mStatusCollab->setStyleSheet("color: palette(mid);");
+    }
+    else
+    {
+        mStatusCollab->setText(tr("Offline"));
+        mStatusCollab->setStyleSheet("color: palette(mid);");
+    }
+}
+
+void MainWindow::joinFromCommandLine(const QString &link)
+{
+    QUrl url = QUrl::fromUserInput(link);
+    QString target = link;
+    QString code;
+
+    if (url.scheme().compare("kbe", Qt::CaseInsensitive) == 0)
+    {
+        const QUrlQuery query(url);
+        target = QUrl::fromPercentEncoding(query.queryItemValue("url").toUtf8());
+        code = query.queryItemValue("code").toUpper();
+        if (target.isEmpty())
+        {
+            const QString host = query.queryItemValue("host");
+            const QString port = query.queryItemValue("port");
+            if (!host.isEmpty())
+                target = QString("http://%1:%2").arg(host, port.isEmpty() ? "8765" : port);
+        }
+    }
+    else
+    {
+        const QUrlQuery query(url);
+        code = query.queryItemValue("code");
+        target = url.toString();
+    }
+
+    if (target.isEmpty())
+    {
+        statusBar()->showMessage(tr("Invalid live-session link"), 5000);
+        return;
+    }
+
+    onCollaboration();
+
+    if (mCollabDialog)
+    {
+        mCollabDialog->prepareJoin(QUrl(target), code);
+        mCollabDialog->show();
+        mCollabDialog->raise();
+        mCollabDialog->activateWindow();
+    }
+}
+
+void MainWindow::onCollaboration()
+{
+    EditorInterface *editor = activeChild();
+    if (!editor)
+    {
+        // The welcome page's "Live session" button should just start a blank
+        // graph instead of forcing the user through the New-file dialog.
+        if (PluginManager::instance()->getEditorFactoriesByType().contains("scg"))
+            editor = createSubWindowByType("scg");
+    }
+
+    if (!editor)
+    {
+        QMessageBox::information(this, tr("Live session"),
+                                 tr("Create or open a document first."));
+        return;
+    }
+
+    ensureCollaborationObjects();
+
+    if (mCollabDialog && mCollabEditor != editor)
+    {
+        const bool active = (mCollabServer && mCollabServer->isRunning()) ||
+                            (mCollabClient && mCollabClient->isJoined());
+        if (active)
+        {
+            statusBar()->showMessage(
+                tr("Stop the current live session before switching documents."), 5000);
+            mCollabDialog->show();
+            mCollabDialog->raise();
+            mCollabDialog->activateWindow();
+            return;
+        }
+
+        delete mCollabDialog;
+        mCollabDialog = 0;
+    }
+
+    mCollabEditor = editor;
+    if (!mCollabDialog)
+    {
+        mCollabDialog = new CollabDialog(mCollabServer, mCollabClient, editor, this);
+        connect(mCollabDialog, &CollabDialog::sessionChanged,
+                this, &MainWindow::updateCollabStatus);
+    }
+
+    mCollabDialog->refresh();
+    mCollabDialog->show();
+    mCollabDialog->raise();
+    mCollabDialog->activateWindow();
+    updateCollabStatus();
+}
+
+void MainWindow::onStopCollaboration()
+{
+    if (mCollabServer)
+        mCollabServer->stop();
+    if (mCollabClient)
+        mCollabClient->leave();
+    if (mCollabDialog)
+        mCollabDialog->refresh();
+    updateCollabStatus();
+    statusBar()->showMessage(tr("Live session stopped"), 3000);
+}
+
+void MainWindow::onCopyInviteLink()
+{
+    if (!mCollabServer || !mCollabServer->isRunning())
+    {
+        statusBar()->showMessage(tr("No live session is running"), 3000);
+        return;
+    }
+
+    const QString link = mCollabDialog && mCollabDialog->isVisible()
+            ? mCollabDialog->currentLink()
+            : mCollabServer->joinUrl();
+    if (link.isEmpty())
+    {
+        statusBar()->showMessage(tr("No network address is available"), 3000);
+        return;
+    }
+
+    QApplication::clipboard()->setText(link);
+    statusBar()->showMessage(tr("Invite link copied to the clipboard"), 3000);
+}
+
 QIcon MainWindow::getIcon(const QString &name) const
 {
-    return QIcon(QString(":/media/icons/") + name);
+    QString base = name;
+    base.remove(".png");
+    if (base == "document-new")
+        base = "new";
+    else if (base == "document-open")
+        base = "open";
+    else if (base == "document-save")
+        base = "save";
+    else if (base == "document-save-as")
+        base = "save-as";
+    else if (base == "window-close" || base == "application-exit")
+        base = "close";
+    else if (base == "help-browser")
+        base = "live";
+    else if (base == "mail" || base == "live")
+        base = "live";
+    else
+        return QIcon(QString(":/media/icons/") + name);
+
+    return IconPainter::icon(base, IconPainter::foreground(), 26);
 }
 
 bool MainWindow::checkSubWindowSavedState()
@@ -250,6 +630,7 @@ void MainWindow::updateRecentFileActions()
         recentFileActs[j]->setVisible(false);
 
     separatorAct->setVisible(numRecentFiles > 0);
+    updateWelcomePage();
 }
 
 void MainWindow::updateWindowTitle()
@@ -258,10 +639,12 @@ void MainWindow::updateWindowTitle()
 
     if (window != 0)
     {
-        setWindowTitle(tr("%1 - KBE version %2").arg(mTabWidget->tabTextFor(window)).arg(VERSION_STR));
+        setWindowTitle(tr("%1 — KBE Studio %2 %3")
+                       .arg(mTabWidget->tabTextFor(window), VERSION_STR, BUILD_REVISION));
     }else
     {
-        setWindowTitle(tr("Knowledge Base source Editor - version %1").arg(VERSION_STR));
+        setWindowTitle(tr("KBE Studio %1 %2 — knowledge base editor")
+                       .arg(VERSION_STR, BUILD_REVISION));
     }
 }
 
@@ -332,7 +715,11 @@ void MainWindow::onFileNew()
 
         int dlgResult = fileNewDlg->exec();
         if (dlgResult == QDialog::Accepted)
-            createSubWindowByType(fileNewDlg->selectedEditor());
+        {
+            if (!createSubWindowByType(fileNewDlg->selectedEditor()))
+                QMessageBox::warning(this, tr("New document"),
+                                     tr("Could not create an editor for this format."));
+        }
     }
 }
 
@@ -353,7 +740,8 @@ void MainWindow::onFileOpen(QString fileName)
                                        PluginManager::instance()->openFilters(),
                                        &selectedFilter,
                                        options);
-        mLastDir = QDir(fileName);
+        if (!fileName.isEmpty())
+            mLastDir = QFileInfo(fileName).absoluteDir();
         mBlurEffect->setEnabled(false);
     }
 
@@ -363,16 +751,20 @@ void MainWindow::onFileOpen(QString fileName)
             load(fileName);
         return;
     }
-
 }
 
 void MainWindow::load(QString fileName)
 {
     QFileInfo fi(fileName);
-    QString ext = fi.suffix();
+    const QString ext = fi.suffix().toLower();
     if(PluginManager::instance()->getSupportedFilesExt().contains(ext))
     {
         EditorInterface* childWindow = createSubWindowByExt(ext);
+        if (!childWindow)
+        {
+            QMessageBox::warning(this, qAppName(), tr("Can't create editor for \"%1\"").arg(ext));
+            return;
+        }
 
         if (childWindow->loadFromFile(fileName))
         {
@@ -425,7 +817,8 @@ void MainWindow::onFileSave(QWidget* window)
     if(!childWindow)
         childWindow = activeChild();
 
-    Q_ASSERT(childWindow);
+    if (!childWindow)
+        return;
 
     if (!childWindow->isSaved())
     {
@@ -433,9 +826,11 @@ void MainWindow::onFileSave(QWidget* window)
         if(QFile::exists(fileName))
         {
             int dPos = fileName.lastIndexOf(".") + 1;
-            Q_ASSERT_X(dPos != 0, "MainWindow::fileSave()", "File with empty extension!");
-            QString ext = fileName.mid(dPos);
-            saveWindow(childWindow, fileName, ext);
+            QString ext = dPos > 0 ? fileName.mid(dPos) : QString();
+            if (ext.isEmpty())
+                onFileSaveAs(childWindow->widget());
+            else
+                saveWindow(childWindow, fileName, ext);
         }else
             onFileSaveAs(childWindow->widget());
     }
@@ -451,7 +846,8 @@ void MainWindow::onFileSaveAs(QWidget* window)
     if(!childWindow)
         childWindow = activeChild();
 
-    Q_ASSERT(childWindow);
+    if (!childWindow)
+        return;
 
     QString formatsStr = PluginManager::instance()->saveFilters(childWindow->supportedFormatsExt());
     QFileDialog::Options options;
@@ -459,7 +855,10 @@ void MainWindow::onFileSaveAs(QWidget* window)
 
 
     QString selectedFilter;
-    QString fileName = mLastDir.path() + "/" + childWindow->currentFileName();
+    QString suggested = childWindow->currentFileName();
+    if (suggested.isEmpty())
+        suggested = tr("untitled.gwf");
+    QString fileName = mLastDir.absoluteFilePath(suggested);
     mBlurEffect->setEnabled(true);
     fileName = QFileDialog::getSaveFileName(this,
                                             tr("Save file to .."),
@@ -467,31 +866,59 @@ void MainWindow::onFileSaveAs(QWidget* window)
                                             formatsStr,
                                             &selectedFilter,
                                             options);
-    mLastDir = QDir(fileName);
-    if(!fileName.isEmpty())
-    {
-        //! TODO: use regular expression
-        int pos = selectedFilter.indexOf("*.");
-        Q_ASSERT_X(pos != -1, "MainWindow::fileSaveAs", "Can't find begin of extension");
-        pos += 2;
-        int pos2 = selectedFilter.indexOf(")", pos);
-        Q_ASSERT_X(pos2 != -1, "MainWindow::fileSaveAs", "Can't find end of extension");
-        saveWindow(childWindow, fileName, selectedFilter.mid(pos, pos2 - pos).trimmed());
-    }
-
     mBlurEffect->setEnabled(false);
+    if(fileName.isEmpty())
+        return;
+
+    mLastDir = QFileInfo(fileName).absoluteDir();
+    int pos = selectedFilter.indexOf("*.");
+    if (pos < 0)
+    {
+        QMessageBox::warning(this, tr("Save file"),
+                             tr("Please choose a supported file format."));
+        return;
+    }
+    pos += 2;
+    int pos2 = selectedFilter.indexOf(")", pos);
+    if (pos2 < 0)
+        pos2 = selectedFilter.size();
+    saveWindow(childWindow, fileName, selectedFilter.mid(pos, pos2 - pos).trimmed());
 
 }
 
 void MainWindow::onFileSaveAll()
 {
-
+    for (QWidget *widget : mTabWidget->subWindowList())
+    {
+        EditorInterface *editor = mWidget2EditorInterface.value(widget);
+        if (editor && !editor->isSaved())
+            onFileSave(widget);
+    }
 }
 
 void MainWindow::onFileExportToImage()
 {
+    EditorInterface *editor = activeChild();
+    if (!editor)
+        return;
 
+    const QString fileName = QFileDialog::getSaveFileName(
+        this, tr("Export image"),
+        mLastDir.absoluteFilePath(editor->currentFileName() + ".png"),
+        tr("PNG image (*.png);;JPEG image (*.jpg)"),
+        0, QFileDialog::DontUseNativeDialog);
 
+    if (fileName.isEmpty())
+        return;
+
+    QString target = fileName;
+    if (QFileInfo(target).suffix().isEmpty())
+        target += ".png";
+
+    mLastDir = QFileInfo(target).absoluteDir();
+    if (!editor->exportToImage(target))
+        QMessageBox::warning(this, tr("Export image"),
+                             tr("Could not export the document to \"%1\".").arg(fileName));
 }
 
 void MainWindow::onFileExit()
@@ -687,6 +1114,21 @@ bool MainWindow::windowWillBeClosed(QWidget* w)
         }
     }
 
+    // Never leave a collaboration session pointing at a document that is
+    // about to be destroyed: guests would keep polling a dangling editor.
+    if (mCollabEditor == editor &&
+        ((mCollabServer && mCollabServer->isRunning()) ||
+         (mCollabClient && mCollabClient->isJoined())))
+    {
+        onStopCollaboration();
+        if (mCollabDialog)
+        {
+            delete mCollabDialog;
+            mCollabDialog = 0;
+        }
+        mCollabEditor = 0;
+    }
+
     mWidget2EditorInterface.erase(it);
     return true;
 }
@@ -707,7 +1149,12 @@ void MainWindow::saveLayout() const
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
-{  
+{
+    if (mCollabClient)
+        mCollabClient->leave();
+    if (mCollabServer)
+        mCollabServer->stop();
+
     // close all child windows
     QList<QWidget*> widgets = mWidget2EditorInterface.keys();
     QWidget *widget = 0;

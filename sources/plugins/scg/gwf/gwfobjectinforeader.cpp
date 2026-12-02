@@ -133,6 +133,86 @@ void GwfObjectInfoReader::createTypesMap()
     mGWFType2TypeAlias["pair/rail2/orient"] = "pair/var/-/-/orient";
 }
 
+QString GwfObjectInfoReader::normalizeTypeAlias(const QString &type, int objectType) const
+{
+    const QStringList parts = type.trimmed().split('/');
+
+    const auto structPart = [](const QString &value) -> QString {
+        if (value == "predmet" || value == "abstract") return "abstract";
+        if (value == "nopredmet" || value == "struct") return "struct";
+        if (value == "symmetry" || value == "asymmetry" || value == "tuple") return "tuple";
+        if (value == "attribute" || value == "role") return "role";
+        if (value == "atom" || value == "group") return "group";
+        if (value == "relation") return "relation";
+        if (value == "material") return "material";
+        if (value == "not_define") return "not_define";
+        if (value == "general_node" || value == "general") return "general";
+        return "general";
+    };
+
+    if (objectType == SCgNode::Type)
+    {
+        if (parts.size() < 2 || parts.first() != "node")
+            return "node/const/general";
+
+        QString constType = parts.value(1);
+        if (constType == "meta")
+            constType = "var"; // older editor had no meta nodes
+        if (constType != "const" && constType != "var" && constType != "-")
+            constType = "const";
+
+        if (parts.size() >= 4 &&
+            (parts.at(2) == "perm" || parts.at(2) == "temp" || parts.at(2) == "any"))
+        {
+            return QString("node/%1/%2/%3")
+                    .arg(constType, parts.at(2), structPart(parts.at(3)));
+        }
+
+        return QString("node/%1/%2").arg(constType, structPart(parts.value(2)));
+    }
+
+    if (objectType == SCgPair::Type)
+    {
+        if (parts.isEmpty() || parts.first().isEmpty())
+            return "pair/const/pos/perm/orient/accessory";
+
+        if (parts.first() == "pair" && parts.size() >= 5)
+        {
+            const QString constType = parts.at(1);
+            const QString positivity = parts.at(2);
+            const QString permanency = parts.at(3);
+            const QString orientation = parts.at(4);
+            QString result = QString("pair/%1/%2/%3/%4")
+                    .arg(constType, positivity, permanency, orientation);
+
+            if (parts.size() > 5)
+            {
+                const QString accessory = parts.at(5);
+                if (accessory == "accessory" || accessory == "membership")
+                    result += "/" + accessory;
+            }
+            return result;
+        }
+
+        if (parts.first() == "arc")
+        {
+            const QString constType = parts.size() > 1 &&
+                    (parts.at(1) == "const" || parts.at(1) == "var" || parts.at(1) == "meta")
+                    ? parts.at(1) : "-";
+            const QString positivity = parts.size() > 2 &&
+                    (parts.at(2) == "pos" || parts.at(2) == "neg" || parts.at(2) == "fuz")
+                    ? parts.at(2) : "-";
+            const QString permanency = type.contains("temp") ? "temp" : "perm";
+            return QString("pair/%1/%2/%3/orient/accessory")
+                    .arg(constType, positivity, permanency);
+        }
+
+        return "pair/const/pos/perm/orient/accessory";
+    }
+
+    return type;
+}
+
 bool GwfObjectInfoReader::read(const QDomDocument& document)
 {
     if (mIsOwner)
@@ -221,15 +301,19 @@ bool GwfObjectInfoReader::parseObject(const QDomElement &element, SCgObjectInfo*
         QString& type = info->typeAliasRef();
         if (getAttributeString(element, "type", type))
         {
-            if (!mGWFType2TypeAlias.contains(type))
+            if (mGWFType2TypeAlias.contains(type))
+                type = mGWFType2TypeAlias.value(type);
+            else
+                type = normalizeTypeAlias(type, info->objectType());
+
+            if (type.isEmpty())
             {
                 errorUnknownElementType(element.tagName(), type);
                 return false;
-            }else
-                type = mGWFType2TypeAlias[type];
+            }
         }
         else
-            return false;
+            type = normalizeTypeAlias(QString(), info->objectType());
     }
 
     if (!getAttributeString(element, "id", info->idRef()))
@@ -240,6 +324,11 @@ bool GwfObjectInfoReader::parseObject(const QDomElement &element, SCgObjectInfo*
 
     if (!getAttributeString(element, "idtf", info->idtfValueRef()))
         return false;
+
+    // "uid" is an optional extension added in KBE 2.0.  Old files simply get
+    // a fresh UUID when loaded.
+    if (element.hasAttribute("uid"))
+        getAttributeString(element, "uid", info->uidRef());
 
     return true;
 }
@@ -287,12 +376,15 @@ bool GwfObjectInfoReader::parseNode(const QDomElement &element)
     if (cType > 0 && cType < 5)
     {
         if (cType == 1 || cType == 2 || cType == 3)
-            nodeInfo->contentDataRef() = QVariant(contEl.firstChild().nodeValue());
+            nodeInfo->contentDataRef() = QVariant(
+                        contEl.firstChild().isNull() ? QString()
+                                                     : contEl.firstChild().nodeValue());
         else if (cType == 4)
         {
             // get file name
             getAttributeString(contEl, "file_name", nodeInfo->contentFilenameRef());
-            QString cData = contEl.firstChild().nodeValue();
+            QString cData = contEl.firstChild().isNull() ? QString()
+                                                         : contEl.firstChild().nodeValue();
             QByteArray arr = QByteArray::fromBase64(cData.toLocal8Bit());
             nodeInfo->contentDataRef() = QVariant(arr);
         }else

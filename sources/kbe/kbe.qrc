@@ -22,6 +22,7 @@
         <file>media/icons/pm-branch-open.png</file>
         <file>media/icons/pm-vline.png</file>
         <file>media/stylesheets/projectmanager.qss</file>
+        <file>media/stylesheets/kbe.qss</file>
         <file>media/icons/pm-collapse.png</file>
         <file>media/icons/pm-expand.png</file>
         <file>media/icons/pm-add.png</file>

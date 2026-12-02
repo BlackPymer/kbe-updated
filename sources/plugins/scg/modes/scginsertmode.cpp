@@ -80,7 +80,7 @@ void SCgInsertMode::activate()
     }
 
     const QMimeData* data = QApplication::clipboard()->mimeData();
-    if (data->hasFormat(SCgWindow::SupportedPasteMimeType))
+    if (data && data->hasFormat(SCgWindow::SupportedPasteMimeType))
     {
         QDomDocument document;
 
@@ -108,9 +108,12 @@ void SCgInsertMode::activate()
         {
             mInsertedObjectGroup = mScene->createItemGroup(withoutChilds);
 
-            QGraphicsView* v = mScene->views().at(0);
-            QPointF p = v->mapToScene(v->mapFromGlobal(QCursor::pos()));
-            mInsertedObjectGroup->setPos(p);
+            if (!mScene->views().isEmpty())
+            {
+                QGraphicsView* v = mScene->views().first();
+                QPointF p = v->mapToScene(v->mapFromGlobal(QCursor::pos()));
+                mInsertedObjectGroup->setPos(p);
+            }
             mInsertedObjectGroup->setOpacity(0.5);
         }
     }

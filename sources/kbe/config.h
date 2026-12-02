@@ -30,6 +30,12 @@ public:
     static const QString settingsMainWindowGeometry;
     //! Key for saving value indicating whether the guide dialog appears on startupt.
     static const QString settingsShowStartupDialog;
+    //! Key for the application color theme (0 = light, 1 = dark).
+    static const QString settingsTheme;
+    //! Key for the scene grid visibility.
+    static const QString settingsGridVisible;
+    //! Key for the collaboration display name.
+    static const QString settingsUserName;
     /*! @}*/
 };
 

@@ -1,0 +1,79 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kbe-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux x86_64 (Qt 5.15)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build zip \
+            qtbase5-dev qtbase5-dev-tools qt5-qmake qt5-qmake-bin \
+            libqt5svg5-dev libqt5concurrent5t64 libqt5test5t64 \
+            libantlr3c-dev libantlr3c-3.4-0
+
+      - name: Configure
+        run: |
+          cmake -S sources -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH=/usr \
+            -DANTLR3C_LIBRARY=/usr/lib/x86_64-linux-gnu/libantlr3c.so \
+            -DANTLR3C_INCLUDE_DIR=/usr/include
+
+      - name: Build
+        run: cmake --build build --parallel "$(nproc)"
+
+      - name: Test
+        working-directory: build
+        run: ctest --output-on-failure
+
+      - name: Package portable Linux build
+        run: ./scripts/package_linux.sh
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KBE-Studio-linux-x86_64
+          path: dist/*.zip
+          if-no-files-found: error
+
+      # Publishes a downloadable release:
+      #  - branch build: updates the "latest" release
+      #  - tag build:   creates a versioned release (e.g. v0.5.0)
+      - name: Publish GitHub release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && format('KBE Studio {0}', github.ref_name) || 'KBE Studio — latest build' }}
+          body: |
+            Automated Linux x86_64 build of KBE Studio 0.5.0 (Qt 5.15).
+
+            - Ubuntu 24.04+ / glibc 2.39, X11 or Wayland
+            - Unzip the archive and run `./run-kbe.sh`
+            - Commit: ${{ github.sha }}
+          files: dist/*.zip
+          fail_on_unmatched_files: true
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

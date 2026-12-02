@@ -90,6 +90,27 @@ public:
      */
     virtual void _update() = 0;
 
+    /*! Serialize the document for live collaboration.
+     *
+     * Editors that support collaboration return a pointer-free snapshot
+     * (e.g. JSON).  Unsupported editors return an empty array.
+     */
+    virtual QByteArray serializeDocument() const { return QByteArray(); }
+
+    /*! Apply a snapshot received from another participant.
+     * @return true on success.
+     */
+    virtual bool deserializeDocument(const QByteArray &) { return false; }
+
+    /*! Re-apply palette-dependent styling after a theme change. */
+    virtual void applyTheme() {}
+
+    /*! Toggle the editor's background grid (no-op for unsupported editors). */
+    virtual void setGridVisible(bool) {}
+
+    /*! Export the document to an image (no-op for unsupported editors). */
+    virtual bool exportToImage(const QString &) { return false; }
+
     /*! Get icon specified for window type
      */
     virtual QIcon icon() const = 0;

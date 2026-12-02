@@ -20,6 +20,10 @@ public:
 
     void initialize();
 
+signals:
+    void gridVisibilityChanged(bool visible);
+    void themeChanged(bool dark);
+
 private:
     /// Create general tab widget
     void createGeneralTab();

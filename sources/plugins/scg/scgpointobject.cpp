@@ -6,6 +6,7 @@
 
 #include "scgpointobject.h"
 #include "scgpointgraphicsitem.h"
+#include "scgpair.h"
 
 #include <QVector2D>
 
@@ -35,7 +36,10 @@ void SCgPointObject::updateConnected()
     if(!mPointItems.empty())
     {
         foreach(SCgPointGraphicsItem* p, mPointItems)
-            p->setPos(mPoints.at(p->pointIndex()));
+        {
+            if (p->pointIndex() >= 0 && p->pointIndex() < mPoints.size())
+                p->setPos(mPoints.at(p->pointIndex()));
+        }
     }
     SCgObject::updateConnected();
 }
@@ -60,19 +64,72 @@ void SCgPointObject::destroyPointObjects()
     setZValue(mDefaultZValue);
 }
 
+namespace {
+
+struct PairAttachment
+{
+    SCgPair *pair;
+    bool isBegin;
+    QPointF sceneAnchor;
+};
+
+} // namespace
+
 void SCgPointObject::changePointPosition(int pointIndex, const QPointF& newPos)
 {
-    Q_ASSERT_X(pointIndex > -1 && pointIndex < mPoints.size(),
-                "void SCgPointObject::changePointPosition(int pointIndex, const QPointF& newPos)",
-                "invalid point index");
-    mPoints[pointIndex] = newPos;
-}
+    if (pointIndex < 0 || pointIndex >= mPoints.size())
+        return;
 
+    // Keep arrows that are attached to this line at the same *scene* point
+    // while the line is stretched by dragging its handle.  Without this, a
+    // two-point bus uses one segment and every attached arrow moves down with
+    // the endpoint because its dot is stored as a relative fraction.
+    QList<PairAttachment> attachments;
+    foreach (SCgObject *connected, mConnectedObjects)
+    {
+        if (connected->type() != SCgPair::Type || connected->isDead())
+            continue;
+
+        SCgPair *pair = static_cast<SCgPair*>(connected);
+        if (pair->beginObject() == this)
+            attachments.append({pair, true, cross(QPointF(), pair->beginDot())});
+        else if (pair->endObject() == this)
+            attachments.append({pair, false, cross(QPointF(), pair->endDot())});
+    }
+
+    mPoints[pointIndex] = newPos;
+
+    foreach (const PairAttachment &attachment, attachments)
+    {
+        if (attachment.isBegin)
+            attachment.pair->setBeginDot(dotPos(attachment.sceneAnchor));
+        else
+            attachment.pair->setEndDot(dotPos(attachment.sceneAnchor));
+    }
+}
 
 void SCgPointObject::setPoints(const PointFVector &points)
 {
     if (points.size() < 2)
         return;
+
+    // Remember where the arrows attached to this line are anchored.  Their
+    // dot is stored as a sector index (0.5 = middle of the first segment).
+    // Inserting a bend point shifts every sector after it, so without this
+    // adjustment all attached arrows jump to a different segment — the
+    // "everything moves down when I extend a bus" bug.
+    QList<PairAttachment> attachments;
+    foreach (SCgObject *connected, mConnectedObjects)
+    {
+        if (connected->type() != SCgPair::Type || connected->isDead())
+            continue;
+
+        SCgPair *pair = static_cast<SCgPair*>(connected);
+        if (pair->beginObject() == this)
+            attachments.append({pair, true, cross(QPointF(), pair->beginDot())});
+        else if (pair->endObject() == this)
+            attachments.append({pair, false, cross(QPointF(), pair->endDot())});
+    }
 
     mPoints = points;
     for (int idx = 0; idx < mPoints.size(); ++idx)
@@ -86,6 +143,15 @@ void SCgPointObject::setPoints(const PointFVector &points)
     }
 
     positionChanged();
+
+    // Re-bind every attachment to the same geometric point on the new line.
+    foreach (const PairAttachment &attachment, attachments)
+    {
+        if (attachment.isBegin)
+            attachment.pair->setBeginDot(dotPos(attachment.sceneAnchor));
+        else
+            attachment.pair->setEndDot(dotPos(attachment.sceneAnchor));
+    }
 }
 
 qreal SCgPointObject::distanceToSubpath(const QPointF& p0, const QPointF& p1, const QPointF& p)
@@ -108,6 +174,9 @@ qreal SCgPointObject::distanceToSubpath(const QPointF& p0, const QPointF& p1, co
 
 int SCgPointObject::indexForPoint(const PointFVector& vector, const QPointF& point, bool closed)
 {
+    if (vector.size() < 2)
+        return 0;
+
     ////////////////////////////////////////////
     // get sector with minimal distance to point
     qreal minDist = -1.f;
@@ -142,7 +211,8 @@ int SCgPointObject::indexForPoint(const PointFVector& vector, const QPointF& poi
 
 QPointF SCgPointObject::pointAt(int index) const
 {
-    Q_ASSERT(index > -1 && index < mPoints.size());
+    if (index < 0 || index >= mPoints.size())
+        return QPointF();
     return mPoints.at(index);
 }
 

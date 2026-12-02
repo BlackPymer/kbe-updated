@@ -8,6 +8,8 @@
 
 #include "scgbasecommand.h"
 
+class SCgCommandObjectDelete;
+
 /*! Contour deletion command
   */
 class SCgCommandDeleteContour : public SCgBaseCommand
@@ -34,6 +36,9 @@ protected:
     SCgContour *mContour;
     //! List of child objects
     QList<QGraphicsItem*> mChilds;
+
+    //! The actual delete command for the contour item itself.
+    SCgCommandObjectDelete *mDeleteCommand;
 };
 
 

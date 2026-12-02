@@ -9,6 +9,7 @@
 #include "scgnode.h"
 #include "scgpair.h"
 #include "scgcontour.h"
+#include "scgbus.h"
 #include "scgcontentchangedialog.h"
 #include "scgwindow.h"
 #include "scgtypedialog.h"
@@ -39,6 +40,8 @@ SCgView::SCgView(QWidget *parent, SCgWindow *window) :
     mActionDelete(0),
     mActionContourDelete(0),
     mActionSwapPairOrient(0),
+    mActionAddPoint(0),
+    mActionRemovePoints(0),
     mActionCopy(0),
     mActionCut(0),
     mActionPaste(0),
@@ -119,6 +122,16 @@ void SCgView::createActions()
     mWindow->addAction(mActionSwapPairOrient);
     connect(mActionSwapPairOrient, SIGNAL(triggered()), this, SLOT(swapPairOrient()));
 
+    mActionAddPoint = new QAction(tr("Add bend point"), mWindow);
+    mActionAddPoint->setShortcut(QKeySequence(tr("Insert")));
+    mWindow->addAction(mActionAddPoint);
+    connect(mActionAddPoint, SIGNAL(triggered()), this, SLOT(addBendPoint()));
+
+    mActionRemovePoints = new QAction(tr("Remove bend points"), mWindow);
+    mActionRemovePoints->setShortcut(QKeySequence(tr("Shift+Delete")));
+    mWindow->addAction(mActionRemovePoints);
+    connect(mActionRemovePoints, SIGNAL(triggered()), this, SLOT(removeBendPoints()));
+
     mActionCopy = new QAction(QIcon::fromTheme("edit-copy", mWindow->findIcon("edit-copy.png")), tr("Copy"),this);
     mActionCopy->setShortcut(QKeySequence::Copy);
     mWindow->addAction(mActionCopy);
@@ -151,6 +164,8 @@ void SCgView::createActions()
     mActionsList.append(sep);
 
     mActionsList.append(mActionChangeIdtf);
+    mActionsList.append(mActionAddPoint);
+    mActionsList.append(mActionRemovePoints);
     mActionsList.append(mActionSwapPairOrient);
 
     sep = new QAction(this);
@@ -180,6 +195,9 @@ void SCgView::updateActionsState(int idx)
     Q_UNUSED(idx);
 
     mContextObject = 0;
+
+    if (!scene())
+        return;
 
     QList <QGraphicsItem*> items = scene()->selectedItems();
     if(items.size() == 1)
@@ -225,6 +243,18 @@ void SCgView::updateActionsState(int idx)
     mActionSwapPairOrient->setEnabled(pairType);
     mActionSwapPairOrient->setVisible(pairType);
 
+    const bool pointObject = mContextObject &&
+            (mContextObject->type() == SCgPair::Type ||
+             mContextObject->type() == SCgBus::Type ||
+             mContextObject->type() == SCgContour::Type);
+    mActionAddPoint->setEnabled(pointObject);
+    mActionAddPoint->setVisible(pointObject);
+
+    const bool canRemovePoints = pairType &&
+            static_cast<SCgPair*>(mContextObject)->points().size() > 2;
+    mActionRemovePoints->setEnabled(canRemovePoints);
+    mActionRemovePoints->setVisible(pairType);
+
     mActionChangeType->setEnabled(nodeType || pairType);
     mActionChangeType->setVisible(nodeType || pairType);
 
@@ -267,7 +297,8 @@ void SCgView::contextMenuEvent(QContextMenuEvent *event)
     if (event->reason() == QContextMenuEvent::Keyboard || event->reason() == QContextMenuEvent::Other)
         return;
     // get scg-object under mouse
-    QPointF mousePos = mapToScene(event->pos());/* +
+    QPointF mousePos = mapToScene(event->pos());
+    mContextScenePos = mousePos;/* +
                                 QPointF(horizontalScrollBar()->value(), verticalScrollBar()->value()) -
                                 scene()->sceneRect().topLeft();*/
 
@@ -375,8 +406,8 @@ void SCgView::dropEvent(QDropEvent *event)
 
 void SCgView::wheelEvent(QWheelEvent *event)
 {
-    if(event->modifiers() == Qt::ControlModifier)
-        setScale(pow(2.0, event->delta() / 280.0));
+    if(event->modifiers() & Qt::ControlModifier)
+        setScale(pow(2.0, event->angleDelta().y() / 280.0));
     else
         QGraphicsView::wheelEvent(event);
 }
@@ -388,7 +419,8 @@ void SCgView::deleteSelected()
 
 void SCgView::deleteJustContour()
 {
-    Q_ASSERT(mContextObject && mContextObject->type() == SCgContour::Type);
+    if (!mContextObject || mContextObject->type() != SCgContour::Type || !scene())
+        return;
 
     SCgContour *contour = static_cast<SCgContour*>(mContextObject);
     static_cast<SCgScene*>(scene())->deleteContourCommand(contour);
@@ -396,15 +428,40 @@ void SCgView::deleteJustContour()
 
 void SCgView::swapPairOrient()
 {
-    Q_ASSERT(mContextObject && mContextObject->type() == SCgPair::Type);
+    if (!mContextObject || mContextObject->type() != SCgPair::Type || !scene())
+        return;
 
     SCgPair *pair = static_cast<SCgPair*>(mContextObject);
     static_cast<SCgScene*>(scene())->swapPairOrientCommand(pair);
 }
 
+void SCgView::addBendPoint()
+{
+    if (!mContextObject || !scene())
+        return;
+
+    if (mContextObject->type() != SCgPair::Type &&
+        mContextObject->type() != SCgBus::Type &&
+        mContextObject->type() != SCgContour::Type)
+        return;
+
+    static_cast<SCgScene*>(scene())->addPointCommand(
+                static_cast<SCgPointObject*>(mContextObject), mContextScenePos);
+}
+
+void SCgView::removeBendPoints()
+{
+    if (!mContextObject || mContextObject->type() != SCgPair::Type || !scene())
+        return;
+
+    static_cast<SCgScene*>(scene())->removeBreakPointsCommand(
+                static_cast<SCgPair*>(mContextObject));
+}
+
 void SCgView::changeIdentifier()
 {
-    Q_ASSERT(mContextObject);
+    if (!mContextObject || !scene())
+        return;
 
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Change identifier"));
@@ -456,14 +513,17 @@ void SCgView::showTypeDialog()
 
 void SCgView::changeType(const QString& newType)
 {
-    Q_ASSERT(mContextObject);
+    if (!mContextObject || !scene())
+        return;
 
     static_cast<SCgScene*>(scene())->changeObjectTypeCommand(mContextObject, newType);
 }
 
 void SCgView::changeContent()
 {
-    Q_ASSERT(mContextObject && mContextObject->type() == SCgNode::Type);
+    if (!mContextObject || mContextObject->type() != SCgNode::Type || !scene())
+        return;
+
     SCgNode *node = static_cast<SCgNode*>(mContextObject);
     SCgContentChangeDialog dlg(node, this);
 
@@ -481,7 +541,8 @@ void SCgView::setContentVisible(bool visibility)
     QAction* _sender = static_cast<QAction*>(sender());
     if (_sender == mActionShowContent)
     {
-        Q_ASSERT(mContextObject && mContextObject->type() == SCgNode::Type);
+        if (!mContextObject || mContextObject->type() != SCgNode::Type || !scene())
+            return;
 
         SCgNode *node = static_cast<SCgNode*>(mContextObject);
 
@@ -500,7 +561,8 @@ void SCgView::setContentVisible(bool visibility)
 
 void SCgView::deleteContent()
 {
-    Q_ASSERT(mContextObject && mContextObject->type() == SCgNode::Type);
+    if (!mContextObject || mContextObject->type() != SCgNode::Type || !scene())
+        return;
 
     SCgNode* node = static_cast<SCgNode*> (mContextObject);
     SCgContent::ContInfo empty;

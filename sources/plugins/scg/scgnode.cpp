@@ -62,14 +62,25 @@ SCgAlphabet::SCgNodeStructType SCgNode::structType() const
 }
 
 void SCgNode::updateType()
-{    
+{
     /* updating information based on type alias */
-    QStringList sl = mTypeAlias.split("/");
+    const QStringList sl = mTypeAlias.split('/');
+    const auto part = [&sl](int index, const QString &fallback) {
+        return index < sl.size() ? sl.at(index) : fallback;
+    };
 
-    Q_ASSERT(sl.size() > 1);
+    mConstType = SCgAlphabet::getInstance().aliasToConstCode(part(1, "const"));
 
-    mConstType = SCgAlphabet::getInstance().aliasToConstCode(sl[1]);
-    mStructType = SCgAlphabet::getInstance().aliasToStructCode(sl[2]);
+    // Newer KBE/GWF files use a four-part alias:
+    //   node/const/perm/struct, node/var/perm/general, ...
+    // while the older editor used node/const/struct.  Support both layouts.
+    int structIndex = 2;
+    const QString permanency = part(2, "");
+    if (sl.size() > 3 &&
+        (permanency == "perm" || permanency == "temp" || permanency == "any"))
+        structIndex = 3;
+
+    mStructType = SCgAlphabet::getInstance().aliasToStructCode(part(structIndex, "general"));
 }
 
 QRectF SCgNode::boundingRect() const
@@ -81,9 +92,10 @@ QRectF SCgNode::boundingRect() const
         res = QRectF(-mSize.width() / 2.f, -mSize.height() / 2.f, mSize.width(), mSize.height());
     }else
     {
-        Q_ASSERT(mContentViewer);
+        QSizeF size(10, 10);
+        if (mContentViewer)
+            size = mContentViewer->size();
 
-        QSizeF size = mContentViewer->size();
         res = QRectF(0, 0, size.width(), size.height());
         res.moveCenter(QPointF(0.f, 0.f));
         res.adjust(-5, -5, 5, 5);
@@ -146,11 +158,20 @@ void SCgNode::objectDelete(SCgObject *object)
 
 void SCgNode::del(QList<SCgObject*> &delList)
 {
-    if(mIsContentVisible)
+    if (isDead())
+        return;
+
+    if(mIsContentVisible && mContentViewer)
         mContentViewer->hide();
 
     if(mBus)
         mBus->del(delList);
+
+    // Delete incident arrows, but never their other endpoints.
+    const SCgObjectList connected = mConnectedObjects;
+    for (SCgObject *object : connected)
+        if (object && !object->isDead())
+            object->del(delList);
 
     SCgObject::del(delList);
 }
@@ -221,6 +242,9 @@ void SCgNode::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, Q
     if (!mIsContentVisible)
     {
         painter->save();
+
+        // The classic SCg look: no shadow/glow, clean outlines.  This also
+        // avoids any half-painted trails while dragging vertices.
         SCgAlphabet::getInstance().paintNode(painter, mColor, boundRect, mConstType, mStructType);
         painter->restore();
 
@@ -276,7 +300,8 @@ void SCgNode::setContent(const QString& mimeType, const QVariant& data,
 
 void SCgNode::showContent()
 {
-    Q_ASSERT(!mIsContentVisible && mContentViewer);
+    if (mIsContentVisible || !mContentViewer)
+        return;
 
     prepareGeometryChange();
 
@@ -289,7 +314,8 @@ void SCgNode::showContent()
 
 void SCgNode::hideContent()
 {
-    Q_ASSERT(mIsContentVisible && mContentViewer);
+    if (!mIsContentVisible || !mContentViewer)
+        return;
 
     prepareGeometryChange();
 
@@ -319,17 +345,20 @@ void SCgNode::updateContentViewer()
         mContentViewer = 0;
     }
 
-    if (!contentType() == SCgContent::Empty)
+    if (contentType() != SCgContent::Empty)
     {
         // creating new viewer
-        if (!mContentViewer) mContentViewer = SCgContentFactory::createViewer(contentFormat());
-        Q_ASSERT(mContentViewer);
+        if (!mContentViewer)
+            mContentViewer = SCgContentFactory::createViewer(contentFormat());
 
-        mContentViewer->setData(contentData());
-        mContentViewer->setParentItem(this);
+        if (mContentViewer)
+        {
+            mContentViewer->setData(contentData());
+            mContentViewer->setParentItem(this);
 
-        if (isCntVis)
-            showContent();
+            if (isCntVis)
+                showContent();
+        }
     }
     update();
 }

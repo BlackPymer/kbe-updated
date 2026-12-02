@@ -10,6 +10,8 @@
 #include "scgcontour.h"
 
 #include <math.h>
+#include <QApplication>
+#include <QPalette>
 
 #define LINE_THIN_WIDTH 2.f
 #define LINE_FAT_WIDTH 8.f
@@ -194,7 +196,7 @@ QIcon SCgAlphabet::createNodeIcon(const QSize &size, const SCgConstType &type_co
 
             paintNode(&painter, QColor(0, 0, 0, 255),//(state == QIcon::On) ? 255 : 128),
                       QRectF(-size.width() / 2.f, - size.height() / 2.f, size.width(), size.height()),
-                      type_const, type_struct);
+                      type_const, type_struct, false);
             painter.end();
 
             for (int mode = QIcon::Normal; mode <= QIcon::Selected; mode++)
@@ -261,8 +263,8 @@ void SCgAlphabet::getObjectTypes(const QString &object_name, const SCgConstType 
     {
         if (!it.key().startsWith(object_name)) continue;
 
-        QStringList sl = it.key().split("/");
-        if (mAlias2ConstType[const_type] == sl[1])
+        const QStringList sl = it.key().split('/');
+        if (sl.size() > 1 && mAlias2ConstType.value(const_type) == sl.at(1))
             res[it.key()] = it.value();
     }
 }
@@ -332,10 +334,18 @@ QString SCgAlphabet::aliasFromPermanencyCode(SCgAlphabet::SCgPermType code) cons
 }
 
 void SCgAlphabet::paintNode(QPainter *painter, const QColor &color, const QRectF &boundRect,
-                            const SCgConstType &type, const SCgNodeStructType &type_struct)
+                            const SCgConstType &type, const SCgNodeStructType &type_struct,
+                            bool useThemeFill)
 {
 
-    QColor brush_color =  QColor(255, 255, 255, 224);
+    // Use the theme's base color as the node fill.  In the light theme this is
+    // white, in the dark theme it is a deep blue.  Small type-picker icons
+    // always use the classic white fill.
+    QColor brush_color = (useThemeFill && qApp)
+            ? qApp->palette().color(QPalette::Base)
+            : QColor(255, 255, 255);
+    brush_color.setAlpha(224);
+
     // to draw not defined nodes we just need to scale them
     if (type_struct == StructType_NotDefine)
     {
@@ -395,13 +405,27 @@ void SCgAlphabet::paintStruct(QPainter *painter, const QColor &color,
     switch (type)
     {
     case StructType_Struct:
-        float w, h;
-        w = boundRect.width() / 10.f;
-        h = boundRect.height() / 10.f;
-        painter->setBrush(QBrush(color, Qt::SolidPattern));
-        painter->drawEllipse(-w, -h, w * 2 - 1, h * 2 - 1);
-        painter->setBrush(QBrush(Qt::NoBrush));
+    {
+        // Class / struct: the familiar "#" inside the circle.
+        const qreal w = boundRect.width();
+        const qreal h = boundRect.height();
+        const QRectF r = boundRect.adjusted(w * 0.28, h * 0.28,
+                                            -w * 0.28, -h * 0.28);
+        QPen hashPen = painter->pen();
+        hashPen.setWidthF(1.8);
+        painter->setPen(hashPen);
+        painter->setBrush(Qt::NoBrush);
+
+        const qreal x1 = r.left() + r.width() / 3.0;
+        const qreal x2 = r.left() + r.width() * 2.0 / 3.0;
+        const qreal y1 = r.top() + r.height() / 3.0;
+        const qreal y2 = r.top() + r.height() * 2.0 / 3.0;
+        painter->drawLine(QPointF(x1, r.top()), QPointF(x1, r.bottom()));
+        painter->drawLine(QPointF(x2, r.top()), QPointF(x2, r.bottom()));
+        painter->drawLine(QPointF(r.left(), y1), QPointF(r.right(), y1));
+        painter->drawLine(QPointF(r.left(), y2), QPointF(r.right(), y2));
         break;
+    }
 
     case StructType_Abstract:
     {
@@ -476,11 +500,12 @@ void SCgAlphabet::paintStruct(QPainter *painter, const QColor &color,
 
 void SCgAlphabet::paintPair(QPainter *painter, SCgPair *pair)
 {
-    Q_ASSERT(pair != 0);
+    if (!pair)
+        return;
 
     QVector<QPointF> points = pair->points();
-
-    Q_ASSERT(points.size() > 1);
+    if (points.size() < 2)
+        return;
 
     static float arrowLength = 10.f;
     static float arrowWidth = LINE_FAT_WIDTH;
@@ -648,13 +673,17 @@ void SCgAlphabet::paintPair(QPainter *painter, SCgPair *pair)
 
 void SCgAlphabet::paintBus(QPainter *painter, SCgBus *bus)
 {
-    SCgBus::PointFVector points = bus->points();
+    const SCgBus::PointFVector points = bus->points();
+    if (points.size() < 2)
+        return;
 
     QPen pen(bus->color());
     pen.setWidthF(bus->getWidth());
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
 
     painter->setPen(pen);
-    painter->drawPolyline(&(points[0]), points.size());
+    painter->drawPolyline(points.constData(), points.size());
 }
 
 void SCgAlphabet::paintContour(QPainter *painter, SCgContour *contour)

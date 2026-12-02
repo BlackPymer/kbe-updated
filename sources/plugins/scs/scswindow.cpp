@@ -70,7 +70,7 @@ SCsWindow::SCsWindow(const QString& _windowTitle, QWidget *parent)
 
     connect(mEditor, SIGNAL(textChanged()), this, SLOT(textChanged()));
 
-    setWindowTitle(_windowTitle);
+    setWindowTitle(_windowTitle + QStringLiteral("[*]"));
 }
 
 SCsWindow::~SCsWindow()
@@ -123,8 +123,9 @@ bool SCsWindow::loadFromFile(const QString &fileName)
     fileIn.close();
 
     mFileName = fileName;
-    setWindowTitle(mFileName + "[*]");
+    setWindowTitle(mFileName + QStringLiteral("[*]"));
     mIsSaved = true;
+    setWindowModified(false);
 
     emitEvent(EditorObserverInterface::ContentLoaded);
 
@@ -153,7 +154,8 @@ bool SCsWindow::saveToFile(const QString &fileName)
     fileOut.close();
 
     mFileName = fileName;
-    setWindowTitle(mFileName + "[*]");
+    setWindowTitle(mFileName + QStringLiteral("[*]"));
+    setWindowModified(false);
     mIsSaved = true;
 
     emitEvent(EditorObserverInterface::ContentSaved);
@@ -184,6 +186,7 @@ QIcon SCsWindow::findIcon(const QString &iconName)
 void SCsWindow::textChanged()
 {
     mIsSaved = false;
+    setWindowModified(true);
     emitEvent(EditorObserverInterface::ContentChanged);
 }
 

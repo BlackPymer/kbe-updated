@@ -99,7 +99,8 @@ SCgIncidentPointGraphicsItem::~SCgIncidentPointGraphicsItem()
 SCgObject* SCgIncidentPointGraphicsItem::objectAtPoint() const
 {
     QGraphicsScene* _scene = scene();
-    Q_ASSERT(_scene);
+    if (!_scene)
+        return 0;
 
     QList<QGraphicsItem*> itemList = _scene->items(scenePos(), Qt::IntersectsItemShape, Qt::DescendingOrder);
 

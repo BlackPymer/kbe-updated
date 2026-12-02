@@ -24,7 +24,7 @@ SCgCommandCreateContour::SCgCommandCreateContour(SCgScene *scene,
 
 SCgCommandCreateContour::~SCgCommandCreateContour()
 {
-    if (mObject)
+    if (mObject && !mObject->scene())
         delete mObject;
 }
 

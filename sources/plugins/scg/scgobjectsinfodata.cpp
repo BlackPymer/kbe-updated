@@ -10,7 +10,8 @@ SCgObjectInfoData::SCgObjectInfoData(const SCgObject* obj):mTypeAlias(obj->typeA
                                     mIdtfValue(obj->idtfValue()),
                                     mShapeColor(obj->color()),
                                     mId(QString::number(obj->id())),
-                                    mParentId(QString::number(obj->parentId()))
+                                    mParentId(QString::number(obj->parentId())),
+                                    mUid(obj->uid().toString(QUuid::WithoutBraces))
 {
 
 }
@@ -20,7 +21,8 @@ SCgObjectInfoData::SCgObjectInfoData(const SCgObjectInfoData &other): QSharedDat
                                     mIdtfValue(other.mIdtfValue),
                                     mShapeColor(other.mShapeColor),
                                     mId(other.mId),
-                                    mParentId(other.mParentId)
+                                    mParentId(other.mParentId),
+                                    mUid(other.mUid)
 {
 
 }
@@ -75,8 +77,8 @@ SCgNodeInfoData::~SCgNodeInfoData()
 //_______________________________________________
 
 SCgPairInfoData::SCgPairInfoData(const SCgPair* obj):  mPoints(obj->points()),
-                                    mBeginObjectId(QString::number(obj->beginObject()->id())),
-                                    mEndObjectId(QString::number(obj->endObject()->id())),
+                                    mBeginObjectId(QString::number(obj->beginObject() ? obj->beginObject()->id() : 0)),
+                                    mEndObjectId(QString::number(obj->endObject() ? obj->endObject()->id() : 0)),
                                     mBeginDot(obj->beginDot()),
                                     mEndDot(obj->endDot())
 {
@@ -129,7 +131,7 @@ SCgContourInfoData::~SCgContourInfoData()
 
 
 SCgBusInfoData::SCgBusInfoData(const SCgBus* obj): mPoints(obj->points()),
-                                    mOwnerId(QString::number( obj->owner()->id() ))
+                                    mOwnerId(QString::number( obj->owner() ? obj->owner()->id() : 0 ))
 {
 
 }

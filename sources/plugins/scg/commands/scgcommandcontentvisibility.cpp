@@ -65,6 +65,7 @@ SCgCommandAllContentVisibility::~SCgCommandAllContentVisibility()
 
 void SCgCommandAllContentVisibility::redo()
 {
+    mUnchangedNodeList.clear();
     QList<QGraphicsItem*> items = mScene->items();
     SCgNode *node = 0;
     for(int i = 0; i < items.size(); ++i)

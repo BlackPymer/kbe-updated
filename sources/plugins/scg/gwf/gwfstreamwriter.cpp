@@ -163,10 +163,14 @@ void GwfStreamWriter::writeObject(SCgObject *object)
 
 void GwfStreamWriter::writeObjectAttributes(SCgObject *obj)
 {
-    writeAttribute("type", mTypeAlias2GWFType[obj->typeAlias()]);
+    // Unknown/legacy aliases are written back verbatim instead of silently
+    // turning into an empty type attribute.
+    const QString gwfType = mTypeAlias2GWFType.value(obj->typeAlias(), obj->typeAlias());
+    writeAttribute("type", gwfType);
     writeAttribute("idtf", obj->idtfValue());
     writeAttribute("shapeColor", QString::number(obj->color().value()));
     writeAttribute("id", QString::number( obj->id() ));
+    writeAttribute("uid", obj->uid().toString(QUuid::WithoutBraces));
     writeAttribute("parent", QString::number( obj->parentId() ));
     writeText(obj);
 }
@@ -221,7 +225,8 @@ void GwfStreamWriter::writeContent(SCgNode *node)
 
 void GwfStreamWriter::writePair(SCgObject *obj)
 {
-    QString type = mTypeAlias2GWFType[obj->typeAlias()].mid(0,3);
+    const QString gwfType = mTypeAlias2GWFType.value(obj->typeAlias(), obj->typeAlias());
+    QString type = gwfType.mid(0,3);
     if(type=="arc")
         writeStartElement(type);
     else
@@ -230,11 +235,13 @@ void GwfStreamWriter::writePair(SCgObject *obj)
     SCgPair* pair = static_cast<SCgPair*>(obj);
     SCgObject* b = pair->beginObject();
     SCgObject* e = pair->endObject();
-    writeAttribute("id_b", QString::number(b->id()));
-    writeAttribute("id_e", QString::number(e->id()));
+    writeAttribute("id_b", QString::number(b ? b->id() : 0));
+    writeAttribute("id_e", QString::number(e ? e->id() : 0));
 
-    writePosition(b,"b_x","b_y");
-    writePosition(e,"e_x","e_y");
+    if (b)
+        writePosition(b,"b_x","b_y");
+    if (e)
+        writePosition(e,"e_x","e_y");
 
     writeAttribute("dotBBalance", QString::number(pair->beginDot()));
     writeAttribute("dotEBalance", QString::number(pair->endDot()));
@@ -251,9 +258,19 @@ void GwfStreamWriter::writeBus(SCgObject *obj)
     writeObjectAttributes(obj);
     SCgBus* bus = static_cast<SCgBus*>(obj);
 
-    writeAttribute("owner", QString::number(bus->owner()->id()));
+    writeAttribute("owner", QString::number(bus->owner() ? bus->owner()->id() : 0));
 
     QVector<QPointF> points = bus->scenePoints();
+    if (points.size() < 2)
+    {
+        writeAttribute("b_x", "0");
+        writeAttribute("b_y", "0");
+        writeAttribute("e_x", "0");
+        writeAttribute("e_y", "0");
+        writePoints(QVector<QPointF>());
+        writeEndElement();//bus
+        return;
+    }
     writeAttribute("b_x", QString::number(points.first().x()));
     writeAttribute("b_y", QString::number(points.first().y()));
     writeAttribute("e_x", QString::number(points.last().x()));

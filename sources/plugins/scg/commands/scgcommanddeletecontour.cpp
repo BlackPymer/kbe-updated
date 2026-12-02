@@ -14,6 +14,7 @@ SCgCommandDeleteContour::SCgCommandDeleteContour(SCgScene *scene,
                                                  QUndoCommand *parent)
     : SCgBaseCommand(scene, 0, parent)
     , mContour(contour)
+    , mDeleteCommand(0)
 {
     setText(QObject::tr("Delete contour"));
     Q_ASSERT_X(mContour != 0,
@@ -43,14 +44,21 @@ void SCgCommandDeleteContour::redo()
         item->setParentItem(parent);
     }
 
-    if (childCount() == 0)
-        new SCgCommandObjectDelete(mScene, mContour, this);
+    // The child delete command is created only once; redo() may be called
+    // repeatedly after undo/redo cycles.
+    if (!mDeleteCommand)
+        mDeleteCommand = new SCgCommandObjectDelete(mScene, mContour, this);
 
+    // Child commands are not executed automatically by QUndoStack; this was
+    // why "delete contour" sometimes left the contour on the canvas.
     SCgBaseCommand::redo();
 }
 
 void SCgCommandDeleteContour::undo()
 {
+    if (mDeleteCommand)
+        mDeleteCommand->undo();
+
     SCgBaseCommand::undo();
 
     QList<QGraphicsItem*>::iterator it;

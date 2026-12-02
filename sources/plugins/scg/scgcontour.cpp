@@ -154,6 +154,9 @@ SCgPointObject::PointFVector SCgContour::minimizedPoints() const
 
 void SCgContour::updateShape()
 {
+    if (mPoints.size() < 3)
+        return;
+
     prepareGeometryChange();
 
     mShape = QPainterPath();
@@ -246,6 +249,9 @@ void SCgContour::del(QList<SCgObject*> &delList)
 QPointF SCgContour::cross(const QPointF &from, float dot) const
 {
     Q_UNUSED(dot);
+
+    if (mPoints.size() < 3)
+        return scenePos();
 
     QRectF bound = QPolygonF(mPoints).boundingRect();
     QPointF p(bound.center());

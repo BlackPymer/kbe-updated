@@ -21,6 +21,15 @@
 #include <QMenu>
 #include <QToolButton>
 #include <QFileDialog>
+#include <QSettings>
+#include <QPalette>
+#include <QEvent>
+#include <QLabel>
+#include <QHBoxLayout>
+#include <QSet>
+#include <QUuid>
+#include <QImage>
+#include <QPainter>
 
 #include "scglayoutmanager.h"
 #include "arrangers/scgarrangervertical.h"
@@ -32,9 +41,14 @@
 #include "select/scgselectsubgraph.h"
 
 #include "scgplugin.h"
+#include "scgconfig.h"
 #include "scgexportimage.h"
 
 #include "scgfindwidget.h"
+#include "scgnode.h"
+#include "scgpair.h"
+#include "scgbus.h"
+#include "scgcontour.h"
 #include "scgview.h"
 #include "scgminimap.h"
 #include "gwf/gwffileloader.h"
@@ -43,6 +57,7 @@
 #include "scgtemplateobjectbuilder.h"
 #include "config.h"
 #include "scgundoview.h"
+#include "interfaces/iconpainter.h"
 
 
 const QString SCgWindow::SupportedPasteMimeType = "text/KBE-gwf";
@@ -63,6 +78,10 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     , mMinimap(0)
     , mUndoView(0)
     , mFindWidget(0)
+    , mStatusBarWidget(0)
+    , mStatusMode(0)
+    , mStatusStats(0)
+    , mStatusZoom(0)
     , mToolBar(0)
     , mUndoStack(0)
     , mEditMenu(0)
@@ -70,7 +89,7 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     , mActionRedo(0)
     , mActionFind(0)
 {
-    Q_UNUSED(_windowTitle);
+    setWindowTitle(_windowTitle + QStringLiteral("[*]"));
 
     mUndoStack = new QUndoStack(this);
     /////////////////////////////////////////////////
@@ -85,14 +104,46 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     connect(mFindWidget, SIGNAL(findPrevious()), this, SLOT(findPrevious()));
     connect(mFindWidget, SIGNAL(find(QString)), this, SLOT(findTextChanged(QString)));
 
+    // Bottom status strip: mode, number of objects, zoom.
+    mStatusBarWidget = new QWidget(this);
+    mStatusBarWidget->setObjectName("scgStatusBar");
+    QHBoxLayout *statusLayout = new QHBoxLayout(mStatusBarWidget);
+    statusLayout->setContentsMargins(6, 0, 8, 0);
+    statusLayout->setSpacing(8);
+
+    mStatusMode = new QLabel(mStatusBarWidget);
+    mStatusMode->setObjectName("modeBadge");
+    mStatusStats = new QLabel(mStatusBarWidget);
+    mStatusZoom = new QLabel(mStatusBarWidget);
+
+    statusLayout->addWidget(mStatusMode);
+    statusLayout->addWidget(mStatusStats);
+    statusLayout->addStretch(1);
+    statusLayout->addWidget(mStatusZoom);
+
     QVBoxLayout *layout = new QVBoxLayout;
-    layout->addWidget(mView);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(mView, 1);
+    layout->addWidget(mStatusBarWidget);
     layout->addWidget(mFindWidget);
 
     setLayout(layout);
 
+    connect(mScene, &QGraphicsScene::changed, this, [this]() { updateStatusBar(); });
+    connect(mScene, &SCgScene::editModeChanged, this, [this](int) { updateStatusBar(); });
+    updateStatusBar();
+
     setAttribute(Qt::WA_DeleteOnClose);
     connect(mUndoStack, SIGNAL(cleanChanged(bool)), this, SLOT(stackCleanStateChanged(bool)));
+
+    // QUndoStack::cleanChanged() only fires when the saved/unsaved *state*
+    // flips.  Collaboration needs an event for every edit, including the
+    // second, third, ... command while the document is already dirty.
+    connect(mUndoStack, &QUndoStack::indexChanged, this, [this](int) {
+        updateStatusBar();
+        emitEvent(EditorObserverInterface::ContentChanged);
+    });
 
     /////////////////////////////////////////////////
 
@@ -102,16 +153,32 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     createActions();
 
     createToolBar();
+
+    applyTheme();
 }
 
 SCgWindow::~SCgWindow()
 {
+    // Destroy the undo stack first: commands may own detached scene objects.
+    // The scene (and the minimap, which is a child of the view viewport) is
+    // destroyed together with the view afterwards.  Deleting mMinimap here
+    // used to double-free it on exit.
     delete mToolBar;
-    delete mView;
-    delete mUndoView;
-    delete mMinimap;
-    delete mFindWidget;
+    mToolBar = 0;
+
     delete mUndoStack;
+    mUndoStack = 0;
+
+    delete mFindWidget;
+    mFindWidget = 0;
+    delete mUndoView;
+    mUndoView = 0;
+
+    delete mMinimap;
+    mMinimap = 0;
+
+    delete mView;
+    mView = 0;
 }
 
 QUndoStack* SCgWindow::undoStack() const
@@ -150,7 +217,7 @@ void SCgWindow::createActions()
 void SCgWindow::createWidgetsForDocks()
 {
     //Creating widgets for docks
-    mMinimap = new SCgMinimap(mView, mView->viewport());
+    mMinimap = new SCgMinimap(mView, this);
     mMinimap->setWindowTitle(tr("Mini map"));
     mMinimap->setObjectName("Mini map");
 
@@ -169,12 +236,14 @@ void SCgWindow::createToolBar()
 {
     mToolBar = new QToolBar(this);
 
-    mToolBar->setIconSize(QSize(32, 32));
+    mToolBar->setIconSize(QSize(26, 26));
+    mToolBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
 
     QActionGroup* group = new QActionGroup(mToolBar);
 
     // Select mode
     QAction *action = new QAction(findIcon("tool-select.png"), tr("Selection mode"), mToolBar);
+    action->setProperty("iconName", "tool-select.png");
     action->setCheckable(true);
     action->setChecked(true);
     action->setShortcut(QKeySequence(tr("1", "Selection mode")));
@@ -185,6 +254,7 @@ void SCgWindow::createToolBar()
 
     //Pair creation mode
     action = new QAction(findIcon("tool-pair.png"), tr("Pair creation mode"), mToolBar);
+    action->setProperty("iconName", "tool-pair.png");
     action->setCheckable(true);
     action->setShortcut(QKeySequence(tr("2", "Pair creation mode")));
     group->addAction(action);
@@ -194,6 +264,7 @@ void SCgWindow::createToolBar()
 
     //Bus creation mode
     action = new QAction(findIcon("tool-bus.png"), tr("Bus creation mode"), mToolBar);
+    action->setProperty("iconName", "tool-bus.png");
     action->setCheckable(true);
     action->setShortcut(QKeySequence(tr("3", "Bus creation mode")));
     group->addAction(action);
@@ -203,6 +274,7 @@ void SCgWindow::createToolBar()
 
     //Contour creation mode
     action = new QAction(findIcon("tool-contour.png"), tr("Contour creation mode"), mToolBar);
+    action->setProperty("iconName", "tool-contour.png");
     action->setCheckable(true);
     action->setShortcut(QKeySequence(tr("4", "Contour creation mode")));
     group->addAction(action);
@@ -222,6 +294,7 @@ void SCgWindow::createToolBar()
 
     //Grid alignment
     action = new QAction(findIcon("tool-align-grid.png"), tr("Grid alignment"), mToolBar);
+    action->setProperty("iconName", "tool-align-grid.png");
     action->setCheckable(false);
     action->setShortcut(QKeySequence(tr("5", "Grid alignment")));
     alignButton->addAction(action);
@@ -229,6 +302,7 @@ void SCgWindow::createToolBar()
 
     // tuple alignment
     action = new QAction(findIcon("tool-align-tuple.png"), tr("Tuple alignment"), mToolBar);
+    action->setProperty("iconName", "tool-align-tuple.png");
     action->setCheckable(false);
     action->setShortcut(QKeySequence(tr("6", "Tuple alignment")));
     alignButton->addAction(action);
@@ -236,6 +310,7 @@ void SCgWindow::createToolBar()
 
     //Vertical alignment
     action = new QAction(findIcon("tool-align-vert.png"), tr("Vertical alignment"), mToolBar);
+    action->setProperty("iconName", "tool-align-vert.png");
     action->setCheckable(false);
     action->setShortcut(QKeySequence(tr("7", "Vertical alignment")));
     alignButton->addAction(action);
@@ -243,6 +318,7 @@ void SCgWindow::createToolBar()
 
     //Horizontal alignment
     action = new QAction(findIcon("tool-align-horz.png"), tr("Horizontal alignment"), mToolBar);
+    action->setProperty("iconName", "tool-align-horz.png");
     action->setCheckable(false);
     action->setShortcut(QKeySequence(tr("8", "Horizontal alignment")));
     alignButton->addAction(action);
@@ -257,12 +333,14 @@ void SCgWindow::createToolBar()
 
     // input/output selection
     action = new QAction(findIcon("tool-select-inout.png"), tr("Select input/output"), mToolBar);
+    action->setProperty("iconName", "tool-select-inout.png");
     action->setCheckable(false);
     selectButton->addAction(action);
     connect(action, SIGNAL(triggered()), this, SLOT(onSelectInputOutput()));
 
     // sbgraph selection
     action = new QAction(findIcon("tool-select-subgraph.png"), tr("Select subgraph"), mToolBar);
+    action->setProperty("iconName", "tool-select-subgraph.png");
     action->setCheckable(false);
     selectButton->addAction(action);
     connect(action, SIGNAL(triggered()), this, SLOT(onSelectSubgraph()));
@@ -270,6 +348,7 @@ void SCgWindow::createToolBar()
     mToolBar->addSeparator();
 
     action = new QAction(findIcon("tool-export-image.png"), tr("Export image"), mToolBar);
+    action->setProperty("iconName", "tool-export-image.png");
     action->setCheckable(false);
     action->setShortcut(QKeySequence(tr("0", "Export image")));
     mToolBar->addAction(action);
@@ -280,6 +359,7 @@ void SCgWindow::createToolBar()
     //
     //Zoom in
     action = new QAction(findIcon("tool-zoom-in.png"), tr("Zoom in"), mToolBar);
+    action->setProperty("iconName", "tool-zoom-in.png");
     action->setCheckable(false);
     action->setShortcut(QKeySequence(tr("+", "Zoom in")));
     mToolBar->addAction(action);
@@ -299,6 +379,7 @@ void SCgWindow::createToolBar()
 
     //Zoom out
     action = new QAction(findIcon("tool-zoom-out.png"), tr("Zoom out"), mToolBar);
+    action->setProperty("iconName", "tool-zoom-out.png");
     action->setCheckable(false);
     action->setShortcut(QKeySequence(tr("-", "Zoom out")));
     mToolBar->addAction(action);
@@ -313,6 +394,36 @@ void SCgWindow::createToolBar()
 
 QIcon SCgWindow::findIcon(const QString &iconName)
 {
+    static const QSet<QString> known = {
+        "select", "pair", "bus", "contour",
+        "align-grid", "align-tuple", "align-vert", "align-horz",
+        "select-inout", "select-subgraph", "export-image",
+        "zoom-in", "zoom-out", "undo", "redo",
+        "find", "copy", "cut", "paste", "delete", "select-all"
+    };
+
+    QString base = iconName;
+    base.remove(".png");
+    if (base == "tool-align")
+        base = "align-grid";
+    else if (base == "tool-select-group")
+        base = "select-subgraph";
+    else if (base.startsWith("tool-"))
+        base = base.mid(5);
+    else if (base.startsWith("edit-"))
+        base = base.mid(5);
+    if (known.contains(base))
+    {
+        const QColor color = IconPainter::foreground();
+        const QColor accent = qApp->palette().color(QPalette::Highlight);
+        QIcon icon;
+        icon.addPixmap(IconPainter::draw(base, color, 30), QIcon::Normal, QIcon::Off);
+        icon.addPixmap(IconPainter::draw(base, accent, 30), QIcon::Normal, QIcon::On);
+        icon.addPixmap(IconPainter::draw(base, color, 30), QIcon::Active, QIcon::Off);
+        icon.addPixmap(IconPainter::draw(base, accent, 30), QIcon::Selected, QIcon::On);
+        return icon;
+    }
+
     return QIcon(":/scg/media/icons/" + iconName);
 }
 
@@ -328,7 +439,8 @@ bool SCgWindow::loadFromFile(const QString &fileName)
     if (loader.load(fileName, mView->scene()))
     {
         mFileName = fileName;
-        setWindowTitle(mFileName);
+        setWindowTitle(mFileName + QStringLiteral("[*]"));
+        setWindowModified(false);
         emitEvent(EditorObserverInterface::ContentLoaded);
         return true;
     }else
@@ -342,13 +454,137 @@ bool SCgWindow::saveToFile(const QString &fileName)
     if (writer.save(fileName, mView->scene()))
     {
         mFileName = fileName;
-        setWindowTitle(mFileName);
+        setWindowTitle(mFileName + QStringLiteral("[*]"));
         mUndoStack->setClean();
+        setWindowModified(false);
         emitEvent(EditorObserverInterface::ContentSaved);
 
         return true;
     }else
         return false;
+}
+
+void SCgWindow::applyTheme()
+{
+    if (!mScene || !mView)
+        return;
+
+    const QPalette palette = qApp->palette();
+    const QColor background = palette.color(QPalette::Base);
+    QColor grid = palette.color(QPalette::Midlight);
+    grid.setAlpha(170);
+
+    const bool dark = palette.color(QPalette::Window).lightness() < 128;
+    const QColor normalColor = dark ? QColor(225, 232, 245) : QColor(0, 0, 0);
+    const QColor selectedColor = dark ? QColor(110, 230, 140) : QColor(0, 193, 43);
+    const QColor highlightColor = dark ? QColor(255, 180, 90) : QColor(255, 124, 0);
+    const QColor textColor = dark ? QColor(130, 180, 255) : QColor(0, 64, 164);
+    const QColor textSelectedColor = dark ? QColor(235, 150, 245) : QColor(234, 102, 244);
+    const QColor textHighlightColor = dark ? QColor(210, 210, 120) : QColor(155, 157, 69);
+
+    scg_cfg_set_value_color(scg_key_element_color_normal, normalColor);
+    scg_cfg_set_value_color(scg_key_element_color_selected, selectedColor);
+    scg_cfg_set_value_color(scg_key_element_color_highlight, highlightColor);
+    scg_cfg_set_value_color(scg_text_element_color_normal, textColor);
+    scg_cfg_set_value_color(scg_text_element_color_selected, textSelectedColor);
+    scg_cfg_set_value_color(scg_text_element_color_highlight, textHighlightColor);
+
+    mView->setRenderHint(QPainter::Antialiasing, true);
+    mView->setRenderHint(QPainter::TextAntialiasing, true);
+    mView->setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    QSettings settings;
+    const bool gridVisible = settings.value("/kbe/Appearance/Grid", true).toBool();
+    mScene->setDrawGrid(gridVisible, grid, 24, 24);
+    mScene->setBackgroundBrush(background);
+
+    if (mToolBar)
+    {
+        for (QAction *action : mToolBar->actions())
+        {
+            const QString iconName = action->property("iconName").toString();
+            if (!iconName.isEmpty())
+                action->setIcon(findIcon(iconName));
+        }
+    }
+
+    // Update identifier colours for already existing objects.
+    for (QGraphicsItem *item : mScene->items())
+    {
+        if (!SCgObject::isSCgObjectType(item->type()))
+            continue;
+        SCgObject *object = static_cast<SCgObject*>(item);
+        object->setColor(object->isSelected() ? selectedColor : normalColor);
+        object->setTextColor(object->isSelected() ? textSelectedColor : textColor);
+    }
+
+    mScene->update();
+}
+
+void SCgWindow::setGridVisible(bool visible)
+{
+    QSettings settings;
+    settings.setValue("/kbe/Appearance/Grid", visible);
+    applyTheme();
+}
+
+bool SCgWindow::exportToImage(const QString &fileName)
+{
+    if (!mScene || fileName.isEmpty())
+        return false;
+
+    SCgExportImage exporter;
+    return exporter.doExport(mScene, fileName);
+}
+
+void SCgWindow::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange)
+        applyTheme();
+}
+
+QByteArray SCgWindow::serializeDocument() const
+{
+    return mScene ? mScene->serializeState() : QByteArray();
+}
+
+bool SCgWindow::deserializeDocument(const QByteArray &state)
+{
+    if (!mScene || state.isEmpty())
+        return false;
+
+    const QTransform oldTransform = mView->transform();
+    const QPointF oldCenter = mView->mapToScene(mView->viewport()->rect().center());
+
+    QSet<QString> selectedUids;
+    for (QGraphicsItem *item : mScene->selectedItems())
+        if (SCgObject::isSCgObjectType(item->type()))
+            selectedUids.insert(static_cast<SCgObject*>(item)->uid().toString(QUuid::WithoutBraces));
+
+    QString error;
+    if (!mScene->applyState(state, &error))
+        return false;
+
+    // Remote edits rebuild the document; keep the user's selection so the
+    // canvas does not "jump" under their hands.
+    if (!selectedUids.isEmpty())
+    {
+        for (QGraphicsItem *item : mScene->items())
+        {
+            if (!SCgObject::isSCgObjectType(item->type()))
+                continue;
+            SCgObject *object = static_cast<SCgObject*>(item);
+            if (selectedUids.contains(object->uid().toString(QUuid::WithoutBraces)))
+                object->setSelected(true);
+        }
+    }
+
+    mView->setTransform(oldTransform);
+    mView->centerOn(oldCenter);
+    mUndoStack->setClean();
+    emitEvent(EditorObserverInterface::ContentChanged);
+    return true;
 }
 
 void SCgWindow::_update()
@@ -490,6 +726,7 @@ void SCgWindow::onViewScaleChanged(qreal newScale)
     qreal oldScale = mZoomFactorLine->text().remove('%').toDouble() / 100;
     if (newScale != oldScale)
         mZoomFactorLine->setText(QString::number(int(newScale*100)));
+    updateStatusBar();
 }
 
 void SCgWindow::cut() const
@@ -606,7 +843,10 @@ void SCgWindow::activate(QMainWindow *window)
 
     createMenu();
     QList<QAction*> allMenus = window->menuBar()->actions();
-    window->menuBar()->insertMenu(allMenus.at(1), mEditMenu);
+    if (!allMenus.isEmpty())
+        window->menuBar()->insertMenu(allMenus.at(qMin(1, allMenus.size() - 1)), mEditMenu);
+    else
+        window->menuBar()->addMenu(mEditMenu);
 
     QToolBar *tool_bar = toolBar();
     if (tool_bar != 0)
@@ -682,8 +922,43 @@ void SCgWindow::deleteMenu()
 
 void SCgWindow::stackCleanStateChanged(bool value)
 {
-    Q_UNUSED(value);
+    setWindowModified(!value);
+    updateStatusBar();
     emitEvent(EditorObserverInterface::ContentChanged);
+}
+
+void SCgWindow::updateStatusBar()
+{
+    if (!mScene || !mStatusMode || !mStatusStats || !mStatusZoom)
+        return;
+
+    static const char *modeNames[] = {
+        QT_TR_NOOP("Select"), QT_TR_NOOP("Select"), QT_TR_NOOP("Arrow"),
+        QT_TR_NOOP("Bus"), QT_TR_NOOP("Contour"), QT_TR_NOOP("Insert"),
+        QT_TR_NOOP("Clone")
+    };
+
+    const int mode = mScene->editMode();
+    const QString modeName = (mode >= 0 && mode < int(sizeof(modeNames) / sizeof(modeNames[0])))
+            ? tr(modeNames[mode]) : tr("Select");
+
+    int nodes = 0, pairs = 0, buses = 0, contours = 0;
+    for (QGraphicsItem *item : mScene->items())
+    {
+        switch (item->type())
+        {
+        case SCgNode::Type: ++nodes; break;
+        case SCgPair::Type: ++pairs; break;
+        case SCgBus::Type: ++buses; break;
+        case SCgContour::Type: ++contours; break;
+        default: break;
+        }
+    }
+
+    mStatusMode->setText(modeName);
+    mStatusStats->setText(tr("%1 nodes · %2 arrows · %3 buses · %4 contours")
+                          .arg(nodes).arg(pairs).arg(buses).arg(contours));
+    mStatusZoom->setText(QString("%1%").arg(qRound(mView->transform().m11() * 100.0)));
 }
 
 

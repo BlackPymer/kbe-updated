@@ -12,12 +12,17 @@ SCgCommandContentChange::SCgCommandContentChange(SCgScene *scene,
                                                  SCgNode *node,
                                                  const SCgContent::ContInfo &contInfo,
                                                  QUndoCommand *parent)
-    : SCgBaseCommand(scene, mNode, parent)
+    : SCgBaseCommand(scene, node, parent)
     , mNode(node)
     , mContentInfo(contInfo)
 {
     setText(QObject::tr("Change content"));
-    mContentVisibility = mNode->isContentVisible();
+    Q_ASSERT(mNode);
+    if (mNode)
+    {
+        mContentVisibility = mNode->isContentVisible();
+        mNode->contentInfo(mOldContentInfo);
+    }
 }
 
 SCgCommandContentChange::~SCgCommandContentChange()

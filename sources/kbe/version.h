@@ -52,11 +52,12 @@ protected:
 };
 
 #define MAJOR   0
-#define MINOR   3
-#define PATCH   2
+#define MINOR   5
+#define PATCH   0
 #define REVISION    0
 #define RC      ""
-#define CODENAME    "integrator"
+#define CODENAME    "live"
+#define BUILD_REVISION "r4"
 
 #define VERSION Version(MAJOR, MINOR, PATCH, RC, REVISION, CODENAME)
 #define VERSION_STR VERSION.toString()

@@ -1,4 +1,10 @@
+build/
+build-root/
 build-*/*
+.qt5/
+CMakeCache.txt
+CMakeFiles/
+cmake-build-*/
 all-build-desktop/*
 *.qm
 *.user
@@ -9,3 +15,5 @@ all-build-desktop/*
 sources/kbe/ui_mainwindow.h
 
 installer/sources/*
+
+dist/

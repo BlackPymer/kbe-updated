@@ -116,9 +116,10 @@ QString SCgConfig::color2string(const QColor &color) const
 
 QColor SCgConfig::string2color(const QString &str) const
 {
-    QStringList strs = str.split(" ");
-    Q_ASSERT_X(strs.size() == 4,
-               "QColor SCgConfig::string2color(const QString &str) const",
-               "Invalid string that represents color");
-    return QColor(strs[0].toInt(), strs[1].toInt(), strs[2].toInt(), strs[3].toInt());
+    const QStringList strs = str.split(' ', Qt::SkipEmptyParts);
+    if (strs.size() < 3)
+        return QColor(Qt::black);
+
+    return QColor(strs.at(0).toInt(), strs.at(1).toInt(), strs.at(2).toInt(),
+                  strs.size() > 3 ? strs.at(3).toInt() : 255);
 }

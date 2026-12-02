@@ -8,6 +8,7 @@
 
 #include <QObject>
 #include <QGraphicsItem>
+#include <QUuid>
 
 #include "scgalphabet.h"
 
@@ -93,6 +94,9 @@ public:
     virtual void setIdtfPos(const QPointF &pos);
     QPointF idtfPos() const;
 
+    //! Re-colour the identifier after a theme change.
+    void setTextColor(const QColor &color);
+
 //////////////////////////
 /* Working with types */
 public:
@@ -163,7 +167,26 @@ public:
 
     uint64_t parentId() const
     {
-        return ((SCgObject*)parentItem())->id();
+        const SCgObject *parent = dynamic_cast<const SCgObject*>(parentItem());
+        return parent ? parent->id() : 0;
+    }
+
+    /*! Stable identity of the object.
+     *
+     * GWF used to store raw pointers as object ids, which are meaningless
+     * after a file is reloaded and cannot be used for collaboration.  Every
+     * object now also has a UUID that is persisted in GWF ("uid" attribute)
+     * and can be used to merge changes from several users.
+     */
+    const QUuid &uid() const
+    {
+        return mUid;
+    }
+
+    void setUid(const QUuid &uid)
+    {
+        if (!uid.isNull())
+            mUid = uid;
     }
 
 protected:
@@ -181,6 +204,9 @@ protected:
 
     //! Text item
     SCgTextItem *mTextItem;
+
+    //! Stable identity used by files and collaboration
+    QUuid mUid;
 
     //! Dead flag
     bool mIsDead;

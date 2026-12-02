@@ -27,9 +27,10 @@ SCgSelectMode::SCgSelectMode(SCgScene* parent):SCgMode(parent),
     mCloningType(""),
     mCurrentPointObject(0)
 {
-    QPixmap pix(":/scg/media/TypeClonningCursor.bmp");
-    pix.setMask(pix.createMaskFromColor(QColor("white")));
-    mCloningCursor = QCursor(pix);
+    // The old bitmap cursor was referenced but never added to the resource
+    // file, which produced "Cannot create bitmap cursor" warnings on every
+    // scene construction.  A standard cross cursor works everywhere.
+    mCloningCursor = QCursor(Qt::CrossCursor);
 }
 
 SCgSelectMode::~SCgSelectMode()
@@ -173,6 +174,25 @@ void SCgSelectMode::mouseRelease(QGraphicsSceneMouseEvent *event)
             case SCgNodeTextItem::Type:
             case SCgPair::Type:
             {
+                // An arrow endpoint dropped on empty canvas must snap back to
+                // its current object.  Otherwise the handle stays detached and
+                // the next repaint/undo step crashes looking for a null end.
+                if (item->type() == SCgIncidentPointGraphicsItem::Type)
+                {
+                    SCgIncidentPointGraphicsItem *incidentItem =
+                            static_cast<SCgIncidentPointGraphicsItem*>(item);
+                    SCgPointObject *owner = incidentItem->parentSCgPointObject();
+                    if (!owner || !incidentItem->canBeFixed())
+                    {
+                        if (owner)
+                        {
+                            incidentItem->setPos(owner->pointAt(incidentItem->pointIndex()));
+                            owner->positionChanged();
+                        }
+                        continue;
+                    }
+                }
+
                 // exclude PointGraphicsItem's object, because it always has a parent item
                 it.value().second.second = item->pos();
                 continue;
@@ -252,6 +272,9 @@ void SCgSelectMode::clean()
 
 SCgContour* SCgSelectMode::findNearestParentContour(QGraphicsItem *item)
 {
+    if (!item)
+        return 0;
+
     // get list of items, which have the same position
     QList<QGraphicsItem*> itemList = mScene->items(item->scenePos(), Qt::ContainsItemShape, Qt::AscendingOrder);
     // if item is a SCgNode we will move it to the end of the list

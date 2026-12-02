@@ -19,9 +19,16 @@ SCgCommandChangeIncedentObject::SCgCommandChangeIncedentObject(SCgScene* scene,
                                             mNewPoint(newPoint)
 {
     setText(QObject::tr("Change incident object"));
-    int i = role == SCgPointObject::IncidentBegin ? 1 : obj->points().size() - 1;
-    if(mOldObject)
-        mOldPoint = obj->mapFromScene(mOldObject->cross(obj->mapToScene(obj->pointAt(i)), obj->dotAtRole(role)));
+    Q_ASSERT(obj);
+    const int pointCount = obj->points().size();
+    const int i = role == SCgPointObject::IncidentBegin ? 1 : pointCount - 1;
+    if (i >= 0 && i < pointCount)
+    {
+        if (mOldObject && !mOldObject->isDead())
+            mOldPoint = obj->mapFromScene(mOldObject->cross(obj->mapToScene(obj->pointAt(i)), obj->dotAtRole(role)));
+        else
+            mOldPoint = obj->pointAt(role == SCgPointObject::IncidentBegin ? 0 : i);
+    }
     else
         mOldPoint = obj->pointAt(0);
 }

@@ -80,7 +80,9 @@ public:
     static SCgAlphabet& getInstance();
 
     void initialize();
-    void paintNode(QPainter *painter, const QColor &color, const QRectF &boundRect, const SCgConstType &type, const SCgNodeStructType &type_struct);
+    void paintNode(QPainter *painter, const QColor &color, const QRectF &boundRect,
+                   const SCgConstType &type, const SCgNodeStructType &type_struct,
+                   bool useThemeFill = true);
     void paintStruct(QPainter *painter, const QColor &color, const QRectF &boundRect, const SCgNodeStructType &type);
 
     //! Method for pair painting

@@ -21,9 +21,16 @@ class QSignalMapper;
 class QUndoGroup;
 class QGraphicsBlurEffect;
 class QKeyEvent;
+class QStackedWidget;
+class QLabel;
+class QActionGroup;
 class EditorInterface;
 class SCgWindow;
 class SettingsDialog;
+class WelcomeWidget;
+class CollabServer;
+class CollabClient;
+class CollabDialog;
 
 class MainWindow : public QMainWindow,
                    public EditorObserverInterface
@@ -55,6 +62,9 @@ public:
     /*! Load file with @p fileName
       */
     void load(const QString fileName);
+
+    /*! Open the join dialog from a shared link (kbe://… or http(s)://…). */
+    void joinFromCommandLine(const QString &link);
 
     /*! Drag and drop events
      */
@@ -122,6 +132,8 @@ private:
     Ui::MainWindow *ui;
 
     ExtendedTabWidget *mTabWidget;
+    QStackedWidget *mCentralStack;
+    WelcomeWidget *mWelcome;
     int mWindowCounter;    // windows counter for untitled windows naming
 
     //! Active window
@@ -160,6 +172,21 @@ private:
 
     SettingsDialog * mSettingsDialog;
 
+    //! Built-in live collaboration (zero-configuration, HTTP based).
+    CollabServer *mCollabServer;
+    CollabClient *mCollabClient;
+    CollabDialog *mCollabDialog;
+    EditorInterface *mCollabEditor;
+
+    QLabel *mStatusTheme;
+    QLabel *mStatusCollab;
+    QAction *mThemeAction;
+
+    void createModernMenus();
+    void updateWelcomePage();
+    void updateCollabStatus();
+    void ensureCollaborationObjects();
+
 public slots:
     void onUpdateMenu();
     void updateRecentFileActions();
@@ -175,6 +202,9 @@ public slots:
     void onFileExit();
 
     void onViewSettings();
+    void onCollaboration();
+    void onStopCollaboration();
+    void onCopyInviteLink();
 
     void onHelpAbout();
     void onHelpAboutQt();

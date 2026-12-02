@@ -28,7 +28,7 @@ SCgCommandCreatePair::SCgCommandCreatePair(SCgScene *scene,
 
 SCgCommandCreatePair::~SCgCommandCreatePair()
 {
-    if(mObject)
+    if(mObject && !mObject->scene())
         delete mObject;
 }
 

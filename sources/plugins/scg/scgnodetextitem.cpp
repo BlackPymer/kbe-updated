@@ -98,8 +98,10 @@ void SCgNodeTextItem::updateTextPos(SCgNode::IdentifierPosition pos)
         newPos.setY(parentRect.bottom() - 8);
 
     setPos(newPos);
-    mParentItem->setSelected(true);
-    setSelected(false);
+    // Never change the scene selection from a layout helper.  The old code
+    // selected the parent node every time an identifier moved, so loading a
+    // document ended with several nodes selected and a subsequent Delete
+    // removed unrelated objects.
 }
 
 SCgNode::IdentifierPosition SCgNodeTextItem::nodeTextPos() const

@@ -12,6 +12,7 @@
   */
 class SCgCommandObjectDelete : public SCgBaseCommand
 {
+    friend class SCgCommandDeleteContour;
 public:
     /*! Constructor
       @param    scene   Pointer to SCgScene that will be used for command working

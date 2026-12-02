@@ -114,6 +114,19 @@ public:
     //! @return List of used identifiers on this scene.
     QStringList idtfList();
 
+    /*! Serialize the whole scene into a stable, pointer-free JSON document.
+     *
+     * Used by the live collaboration layer.  Objects are referenced by their
+     * persistent UUID (see SCgObject::uid), so a document can be transferred
+     * between two KBE instances.
+     */
+    QByteArray serializeState() const;
+
+    /*! Replace scene contents with a state produced by serializeState().
+     *  Returns false and sets @p error (when provided) on malformed input.
+     */
+    bool applyState(const QByteArray &state, QString *error = 0);
+
     /*!
      * @brief Gets all items with a given type which added to the scene
      * @param type Type of objects that need to be selected from the scene

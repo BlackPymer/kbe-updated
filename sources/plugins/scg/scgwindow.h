@@ -18,6 +18,7 @@ class SCgUndoView;
 
 class QToolBar;
 class QLineEdit;
+class QLabel;
 class SCgFindWidget;
 
 class SCgWindow : public QWidget,
@@ -44,6 +45,19 @@ public:
     //! @copydoc EditorInterface::saveToFile
     bool saveToFile(const QString &fileName);
 
+    //! @copydoc EditorInterface::serializeDocument
+    QByteArray serializeDocument() const;
+
+    //! @copydoc EditorInterface::deserializeDocument
+    bool deserializeDocument(const QByteArray &state);
+
+    //! @copydoc EditorInterface::applyTheme
+    void applyTheme();
+    //! @copydoc EditorInterface::setGridVisible
+    void setGridVisible(bool visible);
+    //! @copydoc EditorInterface::exportToImage
+    bool exportToImage(const QString &fileName);
+
     /*! Update window immediately
       */
     void _update();
@@ -67,6 +81,9 @@ protected:
     void deactivate(QMainWindow *window);
     //! @copydoc EditorInterface::widget
     QWidget* widget();
+
+    //! React to application palette (theme) changes.
+    void changeEvent(QEvent *event);
 
     //! @copydoc EditorInterface::toolBar
     QToolBar* toolBar();
@@ -125,6 +142,12 @@ private:
 
     //! Find widget
     SCgFindWidget *mFindWidget;
+
+    //! Bottom status strip (mode / object count / zoom)
+    QWidget *mStatusBarWidget;
+    QLabel *mStatusMode;
+    QLabel *mStatusStats;
+    QLabel *mStatusZoom;
 
     //! Tool bar
     QToolBar *mToolBar;
@@ -228,6 +251,9 @@ private slots:
     void deleteSelected();
 
     void stackCleanStateChanged(bool value);
+
+    //! Refresh the bottom status strip.
+    void updateStatusBar();
 };
 
 class SCgWindowFactory : public QObject,

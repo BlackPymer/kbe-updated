@@ -30,25 +30,25 @@ SCsHighlightingRulesPool::SCsHighlightingRulesPool()
 
 	QTextCharFormat format;
 	// simply idtf
-	format.setForeground(QColor(128, 0, 0));// const
+	format.setForeground(QColor(210, 80, 80));// const
 	mRules.append(new SCsStdHighlightingRule(QRegExp("[A-Za-z0-9_.]+"), format));
 
     initScArcRules();
 
 	// multi line comment
-	format.setForeground(Qt::darkGray);
+	format.setForeground(QColor(130, 145, 165));
 	start = QRegExp("/\\*");
 	end = QRegExp("\\*/");
 	mRules.append(new SCsMultiLinetHighlightingRule(start, end, format, SCsMultiLinetHighlightingRule::MultiLineCommentRuleState));
 
 
 	//keyword
-	format.setForeground(Qt::darkGray);
+	format.setForeground(QColor(130, 145, 165));
 	pattern = QRegExp("/!\\*\\s*keyword:\\s*([a-zA-Z0-9_]+)\\s*\\*/");
 	mRules.append(new SCsStdHighlightingRule(pattern,format));
 
 	// single line comment
-	format.setForeground(Qt::darkGray);
+	format.setForeground(QColor(130, 145, 165));
 	//start = QRegExp("//[^\n]*");
 	start = QRegExp("//.*$");
 	end = QRegExp("$");
@@ -57,12 +57,12 @@ SCsHighlightingRulesPool::SCsHighlightingRulesPool()
 
 	
 	// URL
-	format.setForeground(QBrush(QColor(0, 128, 0)));
+	format.setForeground(QBrush(QColor(46, 160, 90)));
 	pattern = QRegExp("\".*\"");
 	mRules.append(new SCsStdHighlightingRule(pattern, format));
 
 	// content
-	format.setForeground(QColor(122, 55, 139));
+	format.setForeground(QColor(170, 105, 200));
 	start = QRegExp("\\[");
 	end = QRegExp("\\]");
 	mRules.append(new SCsMultiLinetHighlightingRule(start,end, format, SCsMultiLinetHighlightingRule::ContentRuleState));
@@ -97,7 +97,7 @@ void SCsHighlightingRulesPool::initScArcRules()
                   << "</~"
                   << "=" ;
 
-    format.setForeground(QColor(255, 0, 128));
+    format.setForeground(QColor(235, 80, 140));
     QStringList::Iterator it;
     for( it = arcs.begin(); it != arcs.end(); ++it )
     {

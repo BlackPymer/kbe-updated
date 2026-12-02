@@ -24,7 +24,9 @@ SCgCommandCreateNode::SCgCommandCreateNode(SCgScene *scene,
 
 SCgCommandCreateNode::~SCgCommandCreateNode()
 {
-    if(mObject)
+    // The scene owns items that are still on it.  Only delete objects that
+    // are currently detached (e.g. the command was undone).
+    if(mObject && !mObject->scene())
         delete mObject;
 }
 

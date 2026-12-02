@@ -52,6 +52,10 @@ const QString& SCgObjectInfo::parentId() const
 {
     return d->mParentId;
 }
+const QString& SCgObjectInfo::uid() const
+{
+    return d->mUid;
+}
 
 
 QString& SCgObjectInfo::typeAliasRef()
@@ -73,6 +77,10 @@ QString& SCgObjectInfo::idRef()
 QString& SCgObjectInfo::parentIdRef()
 {
     return d->mParentId;
+}
+QString& SCgObjectInfo::uidRef()
+{
+    return d->mUid;
 }
 
 //________________________________________________

@@ -20,7 +20,11 @@ SCgBus::SCgBus() :
 {
     mTypeAlias = "bus";
 
-    setFlag(QGraphicsItem::ItemIsMovable, true);
+    // A bus is attached to its owner node.  Moving the bus body used to move
+    // the owner node (and therefore every arrow connected to it), which made
+    // "extending" a bus look like the whole diagram shifted down.  Buses are
+    // now resized by dragging their point handles instead.
+    setFlag(QGraphicsItem::ItemIsMovable, false);
     setToolTip(QObject::tr("sc.g-bus"));
     mDefaultZValue = 0;
 }
@@ -54,10 +58,6 @@ void SCgBus::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QW
 
 QVariant SCgBus::itemChange(GraphicsItemChange change, const QVariant &value)
 {
-    if (change == QGraphicsItem::ItemPositionHasChanged && !mParentChanging
-            && mOwner && !mOwner->isDead())
-        mOwner->setPos(mapToParent(mOwnerPos));
-
     if (change == QGraphicsItem::ItemParentHasChanged && mOwner && !mOwner->isDead())
         mOwner->setParentItem(parentItem());
 
@@ -66,10 +66,12 @@ QVariant SCgBus::itemChange(GraphicsItemChange change, const QVariant &value)
 
 void SCgBus::positionChanged()
 {
-    // skip update if there are no points
-    if (mPoints.empty())    return;
+    // A bus without two points cannot be drawn.  Also, the owner may already
+    // be dead while the undo stack is restoring a partially deleted subgraph.
+    if (mPoints.size() < 2)
+        return;
 
-    if (mOwner)
+    if (mOwner && !mOwner->isDead())
     {
         mOwnerPos = mapFromScene(mOwner->scenePos());
         mPoints.first() = mapFromScene(mOwner->cross(mapToScene(mPoints.at(1)), 0.f));
@@ -80,6 +82,9 @@ void SCgBus::positionChanged()
 
 void SCgBus::updateShape()
 {
+    if (mPoints.size() < 2)
+        return;
+
     prepareGeometryChange();
 
     // creating shape
@@ -112,13 +117,26 @@ void SCgBus::objectDelete(SCgObject *object)
     Q_UNUSED(object);
     if (mOwner)
         mOwner->setBus(0);
+    mOwner = 0;
 }
 
 void SCgBus::del(QList<SCgObject*> &delList)
 {
-	SCgObject::del(delList);
-	if (mOwner)
-		mOwner->setBus(0);
+    if (isDead())
+        return;
+
+    // Arrows attached to the bus become invalid, but their other endpoints
+    // must survive.
+    const SCgObjectList connected = mConnectedObjects;
+    for (SCgObject *object : connected)
+        if (object && !object->isDead())
+            object->del(delList);
+
+    if (mOwner)
+        mOwner->setBus(0);
+    mOwner = 0;
+
+    SCgObject::del(delList);
 }
 
 void SCgBus::undel(SCgScene *scene)
@@ -131,18 +149,22 @@ void SCgBus::undel(SCgScene *scene)
 QPointF SCgBus::cross(const QPointF &from, float dot) const
 {
     Q_UNUSED(from);
+    if (mPoints.size() < 2)
+        return scenePos();
+
     // get sector num
     int s = (int)dot;
     // get relative pos in sector
     float ds = dot - s;
 
-    Q_ASSERT(mPoints.size() > 1);
-
     // calculating position
+    if (!qIsFinite(dot) || s < 0)
+    {
+        s = 0;
+        ds = 0.f;
+    }
     if (s >= mPoints.size() - 1)
         s = mPoints.size() - 2;
-    if (s < 0)
-        s = 0;
 
     return mapToScene(mPoints[s] + (mPoints[s+1] - mPoints[s]) * ds);
 }
@@ -154,6 +176,8 @@ float SCgBus::dotPos(const QPointF &point) const
 
     qreal minDist = -1.f;
     qreal result = 0.f;
+    if (mPoints.size() < 2)
+        return 0.f;
     QPointF np = mapFromScene(point);
 
     for (int i = 1; i < mPoints.size(); i++)
@@ -227,14 +251,20 @@ float SCgBus::getWidth() const
 
 void SCgBus::setOwner(SCgNode *owner)
 {
+    if (mOwner == owner)
+        return;
 
     if (mOwner)
     {
-        mPoints.first() = mapFromScene(mOwner->scenePos());
-        mOwner->setBus(0);
+        if (!mOwner->isDead())
+            mOwner->setBus(0);
+        if (!mPoints.empty())
+            mPoints.first() = mapFromScene(mOwner->scenePos());
     }
+
     mOwner = owner;
-    if (mOwner) mOwner->setBus(this);
+    if (mOwner)
+        mOwner->setBus(this);
     positionChanged();
 }
 
@@ -245,10 +275,17 @@ SCgNode* SCgBus::owner() const
 
 void SCgBus::changePointPosition(int pointIndex, const QPointF& newPos)
 {
-    SCgPointObject::changePointPosition(pointIndex, newPos);
+    if (pointIndex < 0 || pointIndex >= mPoints.size())
+        return;
 
-    if(!pointIndex)
-        updateShape();
-        else
-            positionChanged();
+    // The first point is owned by the node.  Dragging it must never detach
+    // the bus from its owner.
+    if (pointIndex == 0)
+    {
+        positionChanged();
+        return;
+    }
+
+    SCgPointObject::changePointPosition(pointIndex, newPos);
+    positionChanged();
 }

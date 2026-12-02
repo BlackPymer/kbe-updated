@@ -61,14 +61,17 @@ QString ExtendedTabWidget::tabTextFor(QWidget* subWindow)
         return QString();
 
     QString title = subWindow->windowTitle();
+    // Qt's [*] placeholder is only expanded by the window manager; tab bars
+    // show it literally.  Strip it and use an explicit dirty marker instead.
+    title.remove("[*]");
     title.replace('\\', '/');
 
     int n = title.lastIndexOf('/');
     if (n != -1)
         title = title.mid(n + 1);
 
-//    if (subWindow->isWindowModified())
-//        title += " [*]";
+    if (subWindow->isWindowModified())
+        title += " *";
 
     return title.isEmpty() ? tr("(Untitled)") : title;
 }
@@ -81,8 +84,14 @@ bool ExtendedTabWidget::onCloseWindow(QWidget* wnd)
 
     if (emit tabBeforeClose(wnd))
     {
+        const int index = indexOf(wnd);
+        // Do not let QWidget delete itself via WA_DeleteOnClose: we remove the
+        // tab first and delete the page explicitly.  The old order closed the
+        // widget (deleting it), then called indexOf()/removeTab() on a
+        // dangling pointer and deleted it a second time.
         wnd->close();
-        removeTab(indexOf(wnd));
+        if (index >= 0)
+            removeTab(index);
         delete wnd;
 
         tabsUpdate();
@@ -124,7 +133,7 @@ void ExtendedTabWidget::onCloseOtherDocuments()
 
     for(; it != list.end(); it++)
     {
-        if (*it != currentWindow && !(*it)->close())
+        if (*it != currentWindow && !onCloseWindow(*it))
             return;
     }
 }
@@ -157,7 +166,9 @@ int ExtendedTabWidget::addSubWindow(EditorInterface* window)
     int curr = currentIndex();
     int index = QTabWidget::insertTab(curr + 1, widget, window->icon(), tabTextFor(widget));
     widget->installEventFilter(this);
-    widget->setAttribute(Qt::WA_DeleteOnClose, true);
+    // Ownership is handled by onCloseWindow(); WA_DeleteOnClose combined with
+    // explicit deletion caused double-frees when a tab was closed.
+    widget->setAttribute(Qt::WA_DeleteOnClose, false);
     setCurrentWidget(widget);
     tabsUpdate();
     return index;

@@ -1,0 +1,225 @@
+# KBE Studio 0.5.0
+
+> **Download the latest Linux build:**
+> [github.com/BlackPymer/kbe-updated/releases/latest](https://github.com/BlackPymer/kbe-updated/releases/latest)
+>
+> **Original application:**
+> [github.com/ostis-dev/kbe](https://github.com/ostis-dev/kbe) — this project is
+> a modernized fork of that repository. The upstream OSTIS project is the
+> original source of KBE, the SCg semantic-graph editor and the GWF/SCS formats.
+
+A modernized fork of [ostis-dev/kbe](https://github.com/ostis-dev/kbe) — the
+legacy OSTIS knowledge-base source editor. The original application is a Qt/C++
+SCg (semantic code graph) editor: nodes, arrows, buses and contours, plus an SCS
+text editor.
+
+This fork keeps the file format and the editor model, but replaces the brittle
+parts, refreshes the interface and adds a built-in, zero-configuration live
+collaboration mode.
+
+> **Status:** usable daily driver for `.gwf` and `.scs` documents on Linux,
+> macOS and Windows (Qt 5.15; CMake build). The codebase is still the original
+> architecture underneath — see `docs/ARCHITECTURE.md` for the honest list of
+> remaining technical debt. Qt 6 is a planned follow-up (`Core5Compat` and a
+> few deprecated APIs need to be replaced first).
+
+---
+
+## What changed
+
+### Stability
+
+* Fixed crashes when **re-linking arrows**: a dropped endpoint is snapped back
+  instead of leaving a null/dangling endpoint behind. Every geometry method now
+  validates its endpoints and point count.
+* Fixed crashes on **bus extension**: inserting a bend point no longer makes
+  arrows jump to another segment. Attached arrows preserve their exact
+  geometric anchor.
+* Moving a bus no longer drags its owner node (and every arrow attached to that
+  node) down the canvas. Buses are resized with point handles / double-click.
+* Fixed double-deletion of scene items when a tab is closed (the old
+  `WA_DeleteOnClose` + manual `delete` combination).
+* Fixed undo/redo ownership rules: the scene owns attached items; commands own
+  only detached items. Closing a window with undo history no longer
+  double-frees.
+* Fixed null dereferences in GWF parsing, malformed type aliases, content
+  viewers, clipboard paste, cloning and single-item context actions.
+* Fixed unsaved-state and tab-close handling (`Close`, `Close others`,
+  `Close all` now go through the same save prompt).
+
+### Interface
+
+* Light and dark themes, Fusion palette + application stylesheet, HiDPI-aware
+  vector icons drawn in code.
+* New welcome page with recent documents, one-click new/open/live actions and
+  feature cards.
+* Rounded tabs, flat toolbars, calmer dot grid, node shadows and selection
+  glow, hover states.
+* Per-document status strip: edit mode, live object counts and zoom.
+* Appearance settings: theme, grid, display name.
+* `View` menu: dark theme, grid, appearance settings. `Live` menu: start/join,
+  copy invite link, stop session.
+
+### Collaboration (new)
+
+* **Live sessions inside KBE** — the host device is the server. Share a link
+  or let people discover the session on the local network; no account, no
+  external service, no plugin.
+* LAN discovery is built in (UDP beacon) and manual `host:port`/link joining is
+  available. For internet play, forward the TCP port on your router or use
+  your own VPN — KBE never uploads documents to a cloud.
+* Stable UUIDs for every graph object, pointer-free JSON snapshots and a
+  three-way merge on the host: concurrent edits of different objects do not
+  overwrite each other; the last writer wins per object.
+* Join by link (`kbe://join?...` or `http(s)://host/join?code=...`) or by
+  entering the host address and party code.
+
+See [docs/COLLABORATION.md](docs/COLLABORATION.md) for protocol details, free
+hosting options and the recommended roadmap.
+
+---
+
+## Build
+
+### Quick start (Ubuntu 24.04, no root required)
+
+```bash
+./scripts/bootstrap_qt5_local.sh   # downloads Qt 5 headers/tools into .qt5/
+./scripts/build.sh                 # configures + builds into build/
+./scripts/run.sh                   # starts KBE Studio
+```
+
+`bootstrap_qt5_local.sh` uses `apt-get download` + `dpkg -x`; it does not modify
+the system. If you already have `qtbase5-dev`, `libantlr3c-dev` and a C++17
+compiler installed, simply run:
+
+```bash
+cmake -S sources -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build --parallel
+./build/bin/kbe
+```
+
+### Manual configuration with the local kit
+
+```bash
+cmake -S sources -B build -G Ninja \
+      -DCMAKE_PREFIX_PATH="$PWD/.qt5/usr" \
+      -DANTLR3C_LIBRARY="$PWD/.qt5/usr/lib/x86_64-linux-gnu/libantlr3c.so" \
+      -DANTLR3C_INCLUDE_DIR="$PWD/.qt5/usr/include"
+cmake --build build --parallel
+```
+
+### Options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `KBE_BUILD_SCS` | `ON` | Build the SCS text editor plugin (needs ANTLR 3 C runtime). |
+| `KBE_BUILD_TESTS` | `ON` | Build headless regression tests. |
+
+### Portable Linux package
+
+```bash
+./scripts/package_linux.sh
+```
+
+Creates `dist/KBE-Studio-0.5.0-linux-x86_64.zip` with the application, Qt
+libraries/plugins and a `run-kbe.sh` launcher. Recipient platform: **Linux
+x86_64, Ubuntu 24.04+** (the binary is built against glibc 2.39). They only
+need to unzip and run:
+
+```bash
+chmod +x run-kbe.sh
+./run-kbe.sh
+```
+
+### CI and releases
+
+GitHub Actions (`.github/workflows/build.yml`) builds and tests the project on
+Ubuntu 24.04 for every push and pull request. On pushes it also packages the
+portable Linux zip and publishes it as a downloadable release:
+
+- branch `main` → rolling **latest** release;
+- tag `v0.5.0` (or any `v*`) → versioned release.
+
+The same zip is attached to the workflow run as an artifact.
+
+### Tests
+
+```bash
+cd build
+ctest --output-on-failure
+# or run individually:
+QT_QPA_PLATFORM=offscreen ./bin/kbe_tests
+QT_QPA_PLATFORM=offscreen ./bin/collab_tests
+QT_QPA_PLATFORM=offscreen ./bin/ui_tests
+QT_QPA_PLATFORM=offscreen ./bin/live_tests
+```
+
+The suite covers bus-anchor preservation, detached-arrow gestures, JSON
+round-trips, undo/redo ownership, the HTTP collaboration protocol and a full
+two-document live-session exchange.
+
+---
+
+## Using KBE Studio
+
+* Double-click empty canvas — create a node.
+* `1`/`2`/`3`/`4` — select / arrow / bus / contour mode.
+* Drag arrow endpoint onto another node to re-link. Release over empty canvas
+  to snap back safely.
+* Select a bus or arrow, then drag point handles to reshape. Double-click a line
+  to insert a bend point. Right-click → **Add bend point** /
+  **Remove bend points**.
+* `Ctrl + wheel` — zoom. Middle mouse — pan.
+* `Ctrl + Shift + L` — live session. `Ctrl + S` — save.
+* `Ctrl+N` / `Ctrl+O` / `Ctrl+Shift+S` — new / open / save as.
+
+### Live session in 30 seconds
+
+1. Open or create a `.gwf` document.
+2. **Live → Start / join live session… → Start hosting**.
+3. Press **Copy link** and send it to a colleague.
+4. They open **Live → Join**, paste the link and their name, press **Join**.
+5. Guests on the same network see the session in **Join → Sessions on
+   this network** and can double-click it. For the internet, forward the TCP
+   port shown in the dialog on your router or use a private VPN.
+
+The invite page (`http://host:port/join?code=…`) contains the code and
+step-by-step instructions, so the link also works when pasted into a chat.
+The page also offers an **Open in KBE Studio** button (`kbe://join?…`). To make
+that link work from a browser, run once:
+
+```bash
+./scripts/install-desktop.sh
+```
+
+This registers KBE as the XDG handler for `kbe://` links and adds a desktop
+entry. It is optional; the HTTP page and manual host/code entry always work.
+
+---
+
+## Project layout
+
+```
+sources/
+  kbe/                    application shell, plugins, themes, collaboration
+    collaboration/        embedded HTTP host + polling client + UI
+    interfaces/           plugin/editor contracts and vector icon painter
+  plugins/scg/            semantic graph editor (scene, commands, GWF I/O)
+  plugins/scs/            SCS text editor (ANTLR parser)
+  tests/                  headless + UI + live-session tests
+scripts/                  local Qt kit, build, run
+docs/                     user guide, architecture, collaboration design
+example/                  sample ontologies
+```
+
+The build produces `build/bin/kbe`, `build/bin/plugins/scg.so` and (when
+enabled) `build/bin/plugins/scs.so`.
+
+---
+
+## License
+
+The original project is distributed under the MIT license (`COPYING.MIT`);
+individual legacy files still carry their original OSTIS/GPL headers. Keep the
+original notices when redistributing.

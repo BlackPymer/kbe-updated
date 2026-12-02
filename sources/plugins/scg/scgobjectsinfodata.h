@@ -47,6 +47,7 @@ private:
     QColor mShapeColor;
     QString mId;
     QString mParentId;
+    QString mUid;
 };
 
 

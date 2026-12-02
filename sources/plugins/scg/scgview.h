@@ -61,6 +61,8 @@ private:
     QAction* mActionDelete;
     QAction* mActionContourDelete;
     QAction* mActionSwapPairOrient;
+    QAction* mActionAddPoint;
+    QAction* mActionRemovePoints;
     //! Copy action
     QAction* mActionCopy;
     //! Cut action
@@ -90,6 +92,7 @@ private:
     QMenu *mContextMenu;
     //! Pointer to object for witch one context menu created
     SCgObject *mContextObject;
+    QPointF mContextScenePos;
     SCgWindow *mWindow;
 
     bool isSceneRectControlled;
@@ -120,6 +123,12 @@ private slots:
 
     //! Swap sc.g-pair orientation
     void swapPairOrient();
+
+    //! Insert a bend point into the object under the context-menu cursor.
+    void addBendPoint();
+
+    //! Remove all bend points from the selected pair.
+    void removeBendPoints();
 
     //! Start dialog for sc.g-element identifier changing
     void changeIdentifier();

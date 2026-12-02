@@ -66,6 +66,9 @@ private:
 
     void createTypesMap();
 
+    //! Convert legacy/newer GWF type spellings to an alias the editor knows.
+    QString normalizeTypeAlias(const QString &type, int objectType) const;
+
     //! hold all read object info
     TypeToObjectsMap mObjectsInfo;
 

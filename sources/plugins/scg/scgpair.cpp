@@ -104,24 +104,31 @@ void SCgPair::updateShape()
 
 void SCgPair::positionChanged()
 {
-    // this notifies the scene of the imminent change, so that it can update its item geometry index.
-    if (!mBeginObject || !mEndObject)   return;
+    // A pair must always have two valid endpoints and at least two points.
+    // The old code dereferenced dangling pointers here, which was the main
+    // reason of crashes after re-linking/deleting an arrow endpoint.
+    if (!mBeginObject || !mEndObject || mPoints.size() < 2)
+        return;
+
+    if (mBeginObject->isDead() || mEndObject->isDead())
+        return;
 
     mPoints.front() = mapFromScene(mBeginObject->scenePos());
     mPoints.last() = mapFromScene(mEndObject->scenePos());
 
-    int begType = mBeginObject->type();
+    const int begType = mBeginObject->type();
 
     // if pair goes from line object (pair, bus), then start update from front point
     if (begType == SCgPair::Type || begType == SCgBus::Type)
     {
         mPoints.front() = mapFromScene(mBeginObject->cross(mapToScene(mPoints[1]), mBeginDot));
         mPoints.last() = mapFromScene(mEndObject->cross(mapToScene(mPoints[mPoints.size() - 2]), mEndDot));
-    }else
-        {
-            mPoints.last() = mapFromScene(mEndObject->cross(mapToScene(mPoints[mPoints.size() - 2]), mEndDot));
-            mPoints.front() = mapFromScene(mBeginObject->cross(mapToScene(mPoints[1]), mBeginDot));
-        }
+    }
+    else
+    {
+        mPoints.last() = mapFromScene(mEndObject->cross(mapToScene(mPoints[mPoints.size() - 2]), mEndDot));
+        mPoints.front() = mapFromScene(mBeginObject->cross(mapToScene(mPoints[1]), mBeginDot));
+    }
 
     // change parent item for the pair if parent's item for begin or end objects was changed
     if (mBeginObject->isSelected() && mBeginObject->parentItem() != parentItem())
@@ -160,18 +167,22 @@ QPointF SCgPair::cross(const QPointF &from, float dot) const
 {
     Q_UNUSED(from);
 
+    if (mPoints.size() < 2)
+        return scenePos();
+
     // get sector num
     int s = (int)dot;
     // get relative pos in sector
     float ds = dot - s;
 
-    Q_ASSERT(mPoints.size() > 1);
-
-    // calculating position
+    // calculating position (also beware of NaN/negative dots from old files)
+    if (!qIsFinite(dot) || s < 0)
+    {
+        s = 0;
+        ds = 0.f;
+    }
     if (s >= mPoints.size() - 1)
         s = mPoints.size() - 2;
-    if (s < 0)
-        s = 0;
 
     return mapToScene(mPoints[s] + (mPoints[s+1] - mPoints[s]) * ds);
 }
@@ -182,6 +193,8 @@ float SCgPair::dotPos(const QPointF &point) const
     // and calculates relative dot position on it
     qreal minDist = -1.f;
     qreal result = 0.f;
+    if (mPoints.size() < 2)
+        return 0.f;
     QPointF np = mapFromScene(point);
 
     for (int i = 1; i < mPoints.size(); i++)
@@ -243,20 +256,31 @@ void SCgPair::setPoints(const PointFVector &points)
 
 void SCgPair::changePointPosition(int pointIndex, const QPointF& newPos)
 {
+    if (pointIndex < 0 || pointIndex >= mPoints.size())
+        return;
+
     SCgPointObject::changePointPosition(pointIndex, newPos);
 
-    if(pointIndex == 0)
+    // Guard against a half-detached pair.  It is legal for an endpoint to be
+    // released while the user is re-linking an arrow, and the item still has
+    // to be paintable until the drop is completed.
+    if (mPoints.size() >= 2 && mBeginObject && mEndObject)
     {
-        mPoints.last() = mapFromScene(mEndObject->cross(mapToScene(mPoints[mPoints.size() - 2]), mEndDot));
-        updateShape();
-    }
-    else if(pointIndex == mPoints.size() - 1)
-    {
-        mPoints.front() = mapFromScene(mBeginObject->cross(mapToScene(mPoints[1]), mBeginDot));
-        updateShape();
+        if (pointIndex == 0)
+        {
+            mPoints.last() = mapFromScene(mEndObject->cross(mapToScene(mPoints[mPoints.size() - 2]), mEndDot));
+            updateShape();
+        }
+        else if (pointIndex == mPoints.size() - 1)
+        {
+            mPoints.front() = mapFromScene(mBeginObject->cross(mapToScene(mPoints[1]), mBeginDot));
+            updateShape();
+        }
+        else
+            positionChanged();
     }
     else
-        positionChanged();
+        updateShape();
 }
 
 SCgPointGraphicsItem* SCgPair::createPointItem(int pointIndex)
@@ -414,13 +438,21 @@ void SCgPair::updateType()
     mPermType = SCgAlphabet::PermUnknown;
     mIsOrient = mIsAccessory = false;
 
-    /* updating information based on type alias */
-    QStringList sl = mTypeAlias.split("/");
+    /* updating information based on type alias.
+       Old GWF files and hand-edited files may contain short or even empty
+       aliases; never index a QStringList without checking its size. */
+    const QStringList sl = mTypeAlias.split('/');
+    const auto part = [&sl](int index, const QString &fallback) {
+        return index < sl.size() ? sl.at(index) : fallback;
+    };
 
-    mConstType = SCgAlphabet::getInstance().aliasToConstCode(sl[1]);
-    mPosType = SCgAlphabet::getInstance().aliasToPositiveCode(sl[2]);
-    mPermType = SCgAlphabet::getInstance().aliasToPermanencyCode(sl[3]);
-    mIsOrient = (sl[4] == "orient");
-    if (sl.size() == 6)
-        mIsAccessory = (sl[5] == "accessory");
+    mConstType = SCgAlphabet::getInstance().aliasToConstCode(part(1, "-"));
+    mPosType = SCgAlphabet::getInstance().aliasToPositiveCode(part(2, "-"));
+    mPermType = SCgAlphabet::getInstance().aliasToPermanencyCode(part(3, "-"));
+    mIsOrient = (part(4, "noorient") == "orient");
+    // "membership" is an older/newer spelling for the same accessory
+    // rendering; keep it visually identical while preserving the alias in
+    // the file.
+    const QString accessory = part(5, "");
+    mIsAccessory = (accessory == "accessory" || accessory == "membership");
 }

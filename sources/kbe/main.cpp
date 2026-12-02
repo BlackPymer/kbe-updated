@@ -9,6 +9,8 @@
 #include "platform.h"
 #include "mainwindow.h"
 #include "guidedialog.h"
+#include "apptheme.h"
+#include "collaboration/collabdialog.h"
 
 #include <QApplication>
 #include <QTranslator>
@@ -21,17 +23,55 @@
 #include <QMessageBox>
 #include <QDebug>
 #include <QSettings>
+#include <QTimer>
+#include <QPixmap>
+#include <QIcon>
 
 
 int main(int argc, char *argv[])
 {
+    // Crisp controls on HiDPI screens (Qt 5; harmless on Qt 6).
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling, true);
+    QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps, true);
+#endif
+
     QApplication a(argc, argv);
 
     a.setOrganizationName("OSTIS");
     a.setOrganizationDomain("ostis.net");
     a.setApplicationName("KBE");
+    a.setApplicationDisplayName("KBE Studio");
+#if QT_VERSION >= QT_VERSION_CHECK(5, 7, 0)
+    QGuiApplication::setDesktopFileName("kbe-studio");
+#endif
+    a.setWindowIcon(QIcon(":/media/icons/help-about-logo.png"));
 
     a.setAttribute(Qt::AA_DontShowIconsInMenus, false);
+
+    AppTheme::applySavedTheme();
+
+    QString screenshotPath;
+    bool openLiveDialog = false;
+    bool hostLive = false;
+    const QStringList commandLine = a.arguments();
+    for (int i = 1; i < commandLine.size(); ++i)
+    {
+        if (commandLine.at(i) == "--theme" && i + 1 < commandLine.size())
+        {
+            const QString theme = commandLine.at(++i).toLower();
+            AppTheme::setTheme(theme == "dark" ? AppTheme::Dark : AppTheme::Light);
+        }
+        else if (commandLine.at(i) == "--screenshot" && i + 1 < commandLine.size())
+            screenshotPath = commandLine.at(++i);
+        else if (commandLine.at(i) == "--live")
+            openLiveDialog = true;
+        else if (commandLine.at(i) == "--live-host")
+        {
+            openLiveDialog = true;
+            hostLive = true;
+        }
+    }
 
     QDir binPath(QCoreApplication::applicationDirPath());
 
@@ -70,8 +110,63 @@ int main(int argc, char *argv[])
 
     for(int i = 1; i < argc; i++)
     {
-        QString arg = a.arguments().at(i);
+        const QString arg = a.arguments().at(i);
+        if (arg == "--screenshot" || arg == "--theme")
+        {
+            ++i; // skip option value
+            continue;
+        }
+        if (arg == "--live" || arg == "--live-host")
+            continue;
+        if (arg.startsWith("--"))
+            continue;
+
+        if (arg.startsWith("kbe://", Qt::CaseInsensitive) ||
+            arg.contains("/join?code=", Qt::CaseInsensitive))
+        {
+            MainWindow::getInstance()->joinFromCommandLine(arg);
+            continue;
+        }
+
         MainWindow::getInstance()->load(arg);
+    }
+
+    if (openLiveDialog)
+    {
+        QTimer::singleShot(250, []() {
+            QMetaObject::invokeMethod(MainWindow::getInstance(), "onCollaboration");
+        });
+
+        if (hostLive)
+        {
+            QTimer::singleShot(600, []() {
+                if (CollabDialog *dialog =
+                        MainWindow::getInstance()->findChild<CollabDialog*>())
+                    QMetaObject::invokeMethod(dialog, "startHosting");
+            });
+        }
+    }
+
+    if (!screenshotPath.isEmpty())
+    {
+        const int screenshotDelay = openLiveDialog ? 3200 : 900;
+        QTimer::singleShot(screenshotDelay, [&a, screenshotPath]() {
+            if (QWidget *window = MainWindow::getInstance())
+            {
+                QWidget *target = window;
+                for (QWidget *top : QApplication::topLevelWidgets())
+                    if (top->isVisible() && top->windowTitle() == QObject::tr("Live session"))
+                        target = top;
+
+                target->grab().save(screenshotPath);
+                if (target != window)
+                    window->grab().save(screenshotPath + ".main.png");
+                qInfo() << "Screenshot saved to" << screenshotPath;
+                target->close();
+                window->close();
+            }
+            a.quit();
+        });
     }
 
     QSettings settings;

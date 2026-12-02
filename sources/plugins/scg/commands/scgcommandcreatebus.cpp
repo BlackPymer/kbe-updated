@@ -26,7 +26,7 @@ SCgCommandCreateBus::SCgCommandCreateBus(SCgScene *scene,
 
 SCgCommandCreateBus::~SCgCommandCreateBus()
 {
-    if (mObject)
+    if (mObject && !mObject->scene())
         delete mObject;
 }
 

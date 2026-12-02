@@ -17,7 +17,13 @@ SCgCommandObjectDelete::SCgCommandObjectDelete(SCgScene *scene,
 
 SCgCommandObjectDelete::~SCgCommandObjectDelete()
 {
-
+    // Undo stack is being destroyed: objects removed from the scene are not
+    // owned by anybody anymore.  Objects returned to the scene are owned by
+    // the scene and must not be deleted here.
+    const auto objects = mDelList;
+    for (SCgObject *object : objects)
+        if (object && !object->scene())
+            delete object;
 }
 
 void SCgCommandObjectDelete::redo()
@@ -60,8 +66,11 @@ void SCgCommandObjectDelete::undo()
             object->undel(mScene);
 
             object->setParentItem(parent);
-            object->positionChanged();
         }
     }
 
+    // Re-fit lines after all endpoints have been restored.
+    for (SCgObject *object : mDelList)
+        if (object && !object->isDead())
+            object->positionChanged();
 }

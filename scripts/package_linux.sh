@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Build a self-contained Linux x86_64 zip that a friend can run without
+# installing Qt.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD="${BUILD_DIR:-$ROOT/build}"
+VERSION="0.5.0"
+REVISION="r4"
+NAME="KBE-Studio-${VERSION}-${REVISION}-linux-x86_64"
+DIST="$ROOT/dist/$NAME"
+QTPLUGINS="/usr/lib/x86_64-linux-gnu/qt5/plugins"
+
+if [ ! -x "$BUILD/bin/kbe" ]; then
+    echo "Build KBE first: $ROOT/scripts/build.sh" >&2
+    exit 1
+fi
+
+rm -rf "$DIST"
+mkdir -p "$DIST/plugins" "$DIST/lib" "$DIST/qtplugins"
+mkdir -p "$DIST/qtplugins/platforms" "$DIST/qtplugins/imageformats"
+mkdir -p "$DIST/qtplugins/iconengines" "$DIST/qtplugins/platforminputcontexts"
+mkdir -p "$DIST/qtplugins/wayland-shell-integration"
+mkdir -p "$DIST/qtplugins/wayland-graphics-integration-client"
+mkdir -p "$DIST/example/ru/space"
+
+cp "$BUILD/bin/kbe" "$DIST/kbe"
+cp "$BUILD/bin/plugins/scg.so" "$DIST/plugins/"
+if [ -f "$BUILD/bin/plugins/scs.so" ]; then
+    cp "$BUILD/bin/plugins/scs.so" "$DIST/plugins/"
+fi
+cp "$ROOT/example/ru/space/sun_system.gwf" "$DIST/example/ru/space/"
+
+copy_qt_plugin() {
+    local source="$1"
+    local target="$2"
+    [ -f "$source" ] && cp "$source" "$target" || true
+}
+
+for p in libqxcb.so libqwayland-generic.so libqwayland-egl.so libqoffscreen.so libqminimal.so; do
+    copy_qt_plugin "$QTPLUGINS/platforms/$p" "$DIST/qtplugins/platforms/$p"
+done
+for p in libqjpeg.so libqgif.so libqico.so libqsvg.so libqtiff.so libqwebp.so; do
+    copy_qt_plugin "$QTPLUGINS/imageformats/$p" "$DIST/qtplugins/imageformats/$p"
+done
+copy_qt_plugin "$QTPLUGINS/iconengines/libqsvgicon.so" "$DIST/qtplugins/iconengines/libqsvgicon.so"
+copy_qt_plugin "$QTPLUGINS/platforminputcontexts/libcomposeplatforminputcontextplugin.so" \
+    "$DIST/qtplugins/platforminputcontexts/libcomposeplatforminputcontextplugin.so"
+
+for dir in wayland-shell-integration wayland-graphics-integration-client; do
+    for p in "$QTPLUGINS/$dir"/*.so; do
+        [ -f "$p" ] && cp "$p" "$DIST/qtplugins/$dir/"
+    done
+done
+
+# Optional xcb helper loaded via dlopen rather than DT_NEEDED.
+for extra in /usr/lib/x86_64-linux-gnu/libxcb-cursor.so.0; do
+    [ -f "$extra" ] && cp -L "$extra" "$DIST/lib/" || true
+done
+
+# Recursively collect non-glibc dependencies for the app, KBE plugins and
+# the bundled Qt plugins.
+queue=("$DIST/kbe" "$DIST/plugins/"*.so)
+for root in "$DIST/qtplugins"; do
+    while IFS= read -r -d '' file; do queue+=("$file"); done \
+        < <(find "$root" -type f -name '*.so*' -print0)
+done
+
+declare -A seen
+while [ ${#queue[@]} -gt 0 ]; do
+    current="${queue[0]}"
+    queue=("${queue[@]:1}")
+
+    while IFS= read -r line; do
+        dep="$(printf '%s\n' "$line" | awk '{for(i=1;i<=NF;i++) if ($i ~ /^\//) {print $i; exit}}')"
+        [ -n "$dep" ] || continue
+        [ -f "$dep" ] || continue
+        base="$(basename "$dep")"
+
+        case "$base" in
+            libc.so.*|libm.so.*|libmvec.so.*|libdl.so.*|libpthread.so.*|librt.so.*|\
+            ld-linux*|linux-vdso*|libnss_*|libnsl*|libresolv*|libutil*|libanl*|libcrypt*)
+                continue ;;
+        esac
+
+        if [ -z "${seen[$base]:-}" ]; then
+            seen[$base]=1
+            cp -L "$dep" "$DIST/lib/$base"
+            queue+=("$DIST/lib/$base")
+        fi
+    done < <(ldd "$current" 2>/dev/null || true)
+done
+
+cat > "$DIST/qt.conf" <<'EOF'
+[Paths]
+Prefix=.
+Plugins=qtplugins
+Libraries=lib
+EOF
+
+cat > "$DIST/run-kbe.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+export LD_LIBRARY_PATH="$DIR/lib:${LD_LIBRARY_PATH:-}"
+export QT_PLUGIN_PATH="$DIR/qtplugins"
+export QT_QPA_PLATFORM_PLUGIN_PATH="$DIR/qtplugins/platforms"
+exec "$DIR/kbe" "$@"
+EOF
+chmod +x "$DIST/run-kbe.sh" "$DIST/kbe"
+
+cat > "$DIST/README.txt" <<'EOF'
+KBE Studio 0.5.0 (build r4) — Linux x86_64
+==========================================
+
+Платформа: Linux x86_64 (собрано на Ubuntu 24.04, glibc 2.39).
+Нужен обычный графический сеанс X11 или Wayland/XWayland.
+
+Запуск:
+  chmod +x run-kbe.sh
+  ./run-kbe.sh
+
+Почему не просто ./kbe:
+  run-kbe.sh подставляет в LD_LIBRARY_PATH/QT_PLUGIN_PATH библиотеки и
+  плагины Qt, которые лежат рядом в папках lib/ и qtplugins/.
+
+Проверка live-сервера (без сторонних серверов):
+  1. Откройте example/ru/space/sun_system.gwf.
+  2. Live → Start / join live session… → Start hosting.
+  3. Порт по умолчанию 47654. Если занят — KBE возьмёт свободный.
+  4. Друг в той же сети открывает Live → Join:
+       - либо видит сессию в «Sessions on this network»;
+       - либо вставляет ссылку http://<ip>:47654/join?code=XXXXXX.
+  5. Оба могут создавать и редактировать вершины/стрелки/шины.
+  6. Для интернета нужен проброс TCP-порта 47654 на роутере хоста
+     или приватный VPN. Облачные серверы не используются.
+
+Если Qt не стартует из-за xcb:
+  sudo apt install libxcb-cursor0 libxkbcommon-x11-0
+EOF
+
+# Show the expected canvas look next to the instructions.
+QT_QPA_PLATFORM=offscreen "$DIST/run-kbe.sh" --theme light \
+    --screenshot "$DIST/preview.png" \
+    "$DIST/example/ru/space/sun_system.gwf" >/dev/null 2>&1 || true
+
+cd "$ROOT/dist"
+rm -f "$NAME.zip"
+zip -r -9 "$NAME.zip" "$NAME" >/dev/null
+sha256sum "$NAME.zip" > "$NAME.zip.sha256"
+echo "Package: $ROOT/dist/$NAME.zip"
+du -h "$ROOT/dist/$NAME.zip"
+cat "$ROOT/dist/$NAME.zip.sha256"

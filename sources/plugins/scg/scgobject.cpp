@@ -26,6 +26,7 @@ SCgObject::SCgObject(QGraphicsItem *parent)
     , mConstType(SCgAlphabet::ConstUnknown)
     , mIsBoundingBoxVisible(false)
     , mTextItem(0)
+    , mUid(QUuid::createUuid())
     , mIsDead(false)
     , mParentChanging(false)
 {
@@ -200,6 +201,9 @@ void SCgObject::updateConnected()
 void SCgObject::setIdtfValue(const QString &idtf)
 {
     mIdtfValue = idtf;
+    if (scene())
+        if (SCgScene *scgScene = qobject_cast<SCgScene*>(scene()))
+            scgScene->setIdtfDirtyFlag();
     if(idtf != "")
     {
         if (!mTextItem)
@@ -267,18 +271,18 @@ void SCgObject::setDead(bool dead)
 
 void SCgObject::del(QList<SCgObject*> &delList)
 {
-    if (mIsDead)    return;
+    if (mIsDead)
+        return;
 
     mIsDead = true;
-
     delList.append(this);
-    SCgObjectList::iterator obj = mConnectedObjects.begin();
 
-    while (obj != mConnectedObjects.end())
-    {
-        (*obj)->del(delList);
-        ++obj;
-    }
+    // Do NOT recursively delete every connected object here.  A node is
+    // connected to its incident arrows, and an arrow is connected to its
+    // other endpoint; the old recursive walk therefore deleted neighbouring
+    // nodes when the user deleted just one node.  Subclasses explicitly
+    // delete the objects they own (a node owns its bus, a contour owns its
+    // children, a bus owns its incident arrows).
 }
 
 void SCgObject::undel(SCgScene *scene)
@@ -295,10 +299,17 @@ void SCgObject::undel(SCgScene *scene)
 
 void SCgObject::setIdtfPos(const QPointF &pos)
 {
-    mTextItem->setTextPos(pos);
+    if (mTextItem)
+        mTextItem->setTextPos(pos);
 }
 
 QPointF SCgObject::idtfPos() const
 {
-    return mTextItem->textPos();
+    return mTextItem ? mTextItem->textPos() : QPointF();
+}
+
+void SCgObject::setTextColor(const QColor &color)
+{
+    if (mTextItem)
+        mTextItem->setDefaultTextColor(color);
 }

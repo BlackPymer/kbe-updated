@@ -25,7 +25,8 @@ SCgCommandInsert::SCgCommandInsert(SCgScene *scene,
 SCgCommandInsert::~SCgCommandInsert()
 {
     foreach(SCgObject* obj, mList)
-        delete obj;
+        if (obj && !obj->scene())
+            delete obj;
 }
 
 void SCgCommandInsert::objectFromListDestroyed(QObject* obj)

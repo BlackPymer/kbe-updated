@@ -49,6 +49,7 @@ public:
     QColor shapeColor() const;
     const QString& id() const;
     const QString& parentId() const;
+    const QString& uid() const;
     /**@}*/
 
     /**
@@ -61,6 +62,7 @@ public:
     QColor& shapeColorRef();
     QString& idRef();
     QString& parentIdRef();
+    QString& uidRef();
     /**@}*/
 protected:
     QSharedDataPointer<SCgObjectInfoData> d;

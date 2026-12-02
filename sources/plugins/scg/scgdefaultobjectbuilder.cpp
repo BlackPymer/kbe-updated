@@ -109,6 +109,13 @@ void DefaultSCgObjectBuilder::buildObjects(const AbstractSCgObjectBuilder::TypeT
 
         if (!mId2SCgObj.contains(busInfo->ownerId()))
         {
+            if (busInfo->points().isEmpty())
+            {
+                mErrors.append(QObject::tr("Bus id=\"%1\" has no owner and no points")
+                               .arg(busInfo->id()));
+                continue;
+            }
+
             SCgNode *node = new SCgNode;
 
             node->setPos(busInfo->points().first());
@@ -138,6 +145,8 @@ void DefaultSCgObjectBuilder::setObjectInfo(SCgObject* obj, SCgObjectInfo* info)
 {
     obj->setTypeAlias(info->typeAlias());
     obj->setIdtfValue(info->idtfValue());
+    if (!info->uid().isEmpty())
+        obj->setUid(QUuid(info->uid()));
 
     // store parent id
     mParentChild[info->id()] = info->parentId();

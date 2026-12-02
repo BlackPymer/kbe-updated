@@ -88,10 +88,12 @@ void SCgCloneMode::activate()
     {
         mInsertedObjectGroup = mScene->createItemGroup(withoutChilds);
 
-        QGraphicsView* v = mScene->views().at(0);
-        QPointF p = v->mapToScene(v->mapFromGlobal(QCursor::pos()));
-
-        mInsertedObjectGroup->setPos(p);
+        if (!mScene->views().isEmpty())
+        {
+            QGraphicsView* v = mScene->views().first();
+            QPointF p = v->mapToScene(v->mapFromGlobal(QCursor::pos()));
+            mInsertedObjectGroup->setPos(p);
+        }
         mInsertedObjectGroup->setOpacity(0.5);
     }
 }

@@ -102,8 +102,9 @@ bool SCgFindWidget::caseSensitive() const
 void SCgFindWidget::setPalette(bool found)
 {
     QPalette palette = mFindLine->palette();
-    palette.setColor(QPalette::Active, QPalette::Base, found ? Qt::white
-        : QColor(255, 102, 102));
+    palette.setColor(QPalette::Active, QPalette::Base,
+                     found ? qApp->palette().color(QPalette::Base)
+                           : QColor(255, 102, 102));
     mFindLine->setPalette(palette);
 }
 

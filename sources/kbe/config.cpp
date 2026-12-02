@@ -14,3 +14,6 @@ const QString Config::settingsRecentFileList = Config::settingsApplicationRoot +
 const QString Config::settingsDocksGeometry = Config::settingsApplicationRoot +"/DockWindowsGeometry";
 const QString Config::settingsMainWindowGeometry = Config::settingsApplicationRoot +"/MainWindowGeometry";
 const QString Config::settingsShowStartupDialog = Config::settingsApplicationRoot +"/StartupDialog/Show";
+const QString Config::settingsTheme = Config::settingsApplicationRoot +"/Appearance/Theme";
+const QString Config::settingsGridVisible = Config::settingsApplicationRoot +"/Appearance/Grid";
+const QString Config::settingsUserName = Config::settingsApplicationRoot +"/Collaboration/UserName";
