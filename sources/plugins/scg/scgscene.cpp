@@ -825,28 +825,39 @@ void SCgScene::drawBackground(QPainter* painter, const QRectF& rect)
     if (!mIsGridDrawn || mXStep <= 0 || mYStep <= 0)
         return;
 
-    // A dot grid is much calmer than a full line grid and does not fight with
-    // the arrows.  Skip drawing when zoomed far out to keep panning smooth.
-    const qreal columns = rect.width() / mXStep;
-    const qreal rows = rect.height() / mYStep;
-    if (columns * rows > 20000)
+    // Keep the grid at a constant *screen* density.  A fixed scene step
+    // disappears at 4% zoom (and becomes a solid wall at 900%), which made the
+    // "Show grid" menu item look broken.
+    qreal scale = 1.0;
+    if (!views().isEmpty() && views().first())
+        scale = qAbs(views().first()->transform().m11());
+    scale = qBound<qreal>(0.01, scale, 100.0);
+
+    const qreal stepX = mXStep / scale;
+    const qreal stepY = mYStep / scale;
+    if (stepX <= 0.0 || stepY <= 0.0)
         return;
 
-    const qreal left = int(rect.left()) - (int(rect.left()) % mXStep);
-    const qreal top = int(rect.top()) - (int(rect.top()) % mYStep);
+    const qreal columns = rect.width() / stepX;
+    const qreal rows = rect.height() / stepY;
+    if (columns * rows > 100000)
+        return;
+
+    const qreal left = int(rect.left()) - (int(rect.left()) % int(qMax<qreal>(1.0, stepX)));
+    const qreal top = int(rect.top()) - (int(rect.top()) % int(qMax<qreal>(1.0, stepY)));
 
     QVector<QPointF> minorPoints;
     QVector<QPointF> majorPoints;
     minorPoints.reserve(int(columns * rows));
     majorPoints.reserve(int(columns * rows / 25) + 1);
 
-    for (qreal x = left; x < rect.right(); x += mXStep)
+    for (qreal x = left; x < rect.right(); x += stepX)
     {
-        for (qreal y = top; y < rect.bottom(); y += mYStep)
+        for (qreal y = top; y < rect.bottom(); y += stepY)
         {
             // A slightly stronger dot every 5 cells gives a sense of scale.
-            const bool major = qAbs(qRound(x / mXStep)) % 5 == 0
-                    && qAbs(qRound(y / mYStep)) % 5 == 0;
+            const bool major = qAbs(qRound(x / stepX)) % 5 == 0
+                    && qAbs(qRound(y / stepY)) % 5 == 0;
             if (major)
                 majorPoints.append(QPointF(x, y));
             else
@@ -856,10 +867,12 @@ void SCgScene::drawBackground(QPainter* painter, const QRectF& rect)
 
     painter->save();
     QColor minor = mGridColor;
-    minor.setAlpha(110);
-    painter->setPen(QPen(minor, 1.2));
+    minor.setAlpha(165);
+    painter->setPen(QPen(minor, 1.25 / scale));
     painter->drawPoints(minorPoints.constData(), minorPoints.size());
-    painter->setPen(QPen(mGridColor, 1.9));
+    QColor major = mGridColor;
+    major.setAlpha(220);
+    painter->setPen(QPen(major, 2.0 / scale));
     painter->drawPoints(majorPoints.constData(), majorPoints.size());
     painter->restore();
 }
@@ -1210,7 +1223,7 @@ bool SCgScene::applyState(const QByteArray &state, QString *error)
             contour->setUid(QUuid(uid));
             contour->setTypeAlias(json.value("type_alias").toString("contour"));
             contour->setIdtfValue(json.value("idtf").toString());
-            contour->setColorBack(QColor(json.value("color_back").toString("#66aaff88")));
+            contour->setColorBack(QColor(json.value("color_back").toString("#fafafa")));
 
             byUid[uid] = contour;
             if (json.contains("parent"))

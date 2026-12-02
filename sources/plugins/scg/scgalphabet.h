@@ -35,6 +35,7 @@ public:
     {
         Const   = 0,
         Var,
+        Meta,
         ConstUnknown
     } SCgConstType;
 
@@ -50,6 +51,8 @@ public:
         StructType_Role,
         StructType_Relation,
         StructType_Group,
+        StructType_SuperGroup,
+        StructType_Terminal,
         StructUnknown
     } SCgNodeStructType;
 
@@ -82,7 +85,7 @@ public:
     void initialize();
     void paintNode(QPainter *painter, const QColor &color, const QRectF &boundRect,
                    const SCgConstType &type, const SCgNodeStructType &type_struct,
-                   bool useThemeFill = true);
+                   bool useThemeFill = true, bool temporary = false);
     void paintStruct(QPainter *painter, const QColor &color, const QRectF &boundRect, const SCgNodeStructType &type);
 
     //! Method for pair painting

@@ -285,19 +285,27 @@ void SCgWindow::createToolBar()
     mToolBar->addSeparator();
     //
 
-    // align group button
-    QToolButton *alignButton = new QToolButton(mToolBar);
-    alignButton->setIcon(findIcon("tool-align.png"));
-    alignButton->setPopupMode(QToolButton::InstantPopup);
-    alignButton->setToolTip(tr("Alignment"));
-    mToolBar->addWidget(alignButton);
+    // Align group.  Use a toolbar action with a menu instead of addWidget():
+    // the toolbar then lays it out on exactly the same axis as mode actions.
+    QAction *alignAction = new QAction(findIcon("tool-align.png"), tr("Alignment"), mToolBar);
+    alignAction->setProperty("iconName", "tool-align.png");
+    QMenu *alignMenu = new QMenu(mToolBar);
+    alignAction->setMenu(alignMenu);
+    alignAction->setToolTip(tr("Alignment"));
+    mToolBar->addAction(alignAction);
+    QToolButton *alignButton = qobject_cast<QToolButton*>(mToolBar->widgetForAction(alignAction));
+    if (alignButton)
+    {
+        alignButton->setPopupMode(QToolButton::InstantPopup);
+        alignButton->setFixedSize(34, 34);
+    }
 
     //Grid alignment
     action = new QAction(findIcon("tool-align-grid.png"), tr("Grid alignment"), mToolBar);
     action->setProperty("iconName", "tool-align-grid.png");
     action->setCheckable(false);
     action->setShortcut(QKeySequence(tr("5", "Grid alignment")));
-    alignButton->addAction(action);
+    alignMenu->addAction(action);
     connect(action, SIGNAL(triggered()), this, SLOT(onGridAlignment()));
 
     // tuple alignment
@@ -305,7 +313,7 @@ void SCgWindow::createToolBar()
     action->setProperty("iconName", "tool-align-tuple.png");
     action->setCheckable(false);
     action->setShortcut(QKeySequence(tr("6", "Tuple alignment")));
-    alignButton->addAction(action);
+    alignMenu->addAction(action);
     connect(action, SIGNAL(triggered()), this, SLOT(onTupleAlignment()));
 
     //Vertical alignment
@@ -313,7 +321,7 @@ void SCgWindow::createToolBar()
     action->setProperty("iconName", "tool-align-vert.png");
     action->setCheckable(false);
     action->setShortcut(QKeySequence(tr("7", "Vertical alignment")));
-    alignButton->addAction(action);
+    alignMenu->addAction(action);
     connect(action, SIGNAL(triggered()), this, SLOT(onVerticalAlignment()));
 
     //Horizontal alignment
@@ -321,28 +329,36 @@ void SCgWindow::createToolBar()
     action->setProperty("iconName", "tool-align-horz.png");
     action->setCheckable(false);
     action->setShortcut(QKeySequence(tr("8", "Horizontal alignment")));
-    alignButton->addAction(action);
+    alignMenu->addAction(action);
     connect(action, SIGNAL(triggered()), this, SLOT(onHorizontalAlignment()));
 
-    // selection group button
-    QToolButton *selectButton = new QToolButton(mToolBar);
-    selectButton->setIcon(findIcon("tool-select-group.png"));
-    selectButton->setPopupMode(QToolButton::InstantPopup);
-    selectButton->setToolTip(tr("Selection group"));
-    mToolBar->addWidget(selectButton);
+    // Selection group, same toolbar-action layout as the align group.
+    QAction *selectGroupAction = new QAction(findIcon("tool-select-group.png"),
+                                             tr("Selection group"), mToolBar);
+    selectGroupAction->setProperty("iconName", "tool-select-group.png");
+    QMenu *selectMenu = new QMenu(mToolBar);
+    selectGroupAction->setMenu(selectMenu);
+    selectGroupAction->setToolTip(tr("Selection group"));
+    mToolBar->addAction(selectGroupAction);
+    QToolButton *selectButton = qobject_cast<QToolButton*>(mToolBar->widgetForAction(selectGroupAction));
+    if (selectButton)
+    {
+        selectButton->setPopupMode(QToolButton::InstantPopup);
+        selectButton->setFixedSize(34, 34);
+    }
 
     // input/output selection
     action = new QAction(findIcon("tool-select-inout.png"), tr("Select input/output"), mToolBar);
     action->setProperty("iconName", "tool-select-inout.png");
     action->setCheckable(false);
-    selectButton->addAction(action);
+    selectMenu->addAction(action);
     connect(action, SIGNAL(triggered()), this, SLOT(onSelectInputOutput()));
 
     // sbgraph selection
     action = new QAction(findIcon("tool-select-subgraph.png"), tr("Select subgraph"), mToolBar);
     action->setProperty("iconName", "tool-select-subgraph.png");
     action->setCheckable(false);
-    selectButton->addAction(action);
+    selectMenu->addAction(action);
     connect(action, SIGNAL(triggered()), this, SLOT(onSelectSubgraph()));
 
     mToolBar->addSeparator();

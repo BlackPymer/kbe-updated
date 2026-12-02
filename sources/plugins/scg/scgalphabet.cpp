@@ -52,12 +52,15 @@ void SCgAlphabet::initialize()
 {
     mConstTypes["const"] = Const;
     mConstTypes["var"] = Var;
+    mConstTypes["meta"] = Meta;
 
     mConstAliases[Const] = "const";
     mConstAliases[Var] = "var";
+    mConstAliases[Meta] = "meta";
 
     mAlias2ConstType.push_back("const");
     mAlias2ConstType.push_back("var");
+    mAlias2ConstType.push_back("meta");
     mAlias2ConstType.push_back("-");
 
     mPosTypes["pos"] = Positive;
@@ -85,6 +88,8 @@ void SCgAlphabet::initialize()
     mStructTypes["role"] = StructType_Role;
     mStructTypes["relation"] = StructType_Relation;
     mStructTypes["group"] = StructType_Group;
+    mStructTypes["super_group"] = StructType_SuperGroup;
+    mStructTypes["terminal"] = StructType_Terminal;
 
 
     mStructAliases[StructType_NotDefine] = "not_define";
@@ -96,6 +101,8 @@ void SCgAlphabet::initialize()
     mStructAliases[StructType_Role] = "role";
     mStructAliases[StructType_Relation] = "relation";
     mStructAliases[StructType_Group] = "group";
+    mStructAliases[StructType_SuperGroup] = "super_group";
+    mStructAliases[StructType_Terminal] = "terminal";
 
     // initiliaze patterns
     msPermVarAccesDashPattern << 16 / LINE_THIN_WIDTH
@@ -335,7 +342,7 @@ QString SCgAlphabet::aliasFromPermanencyCode(SCgAlphabet::SCgPermType code) cons
 
 void SCgAlphabet::paintNode(QPainter *painter, const QColor &color, const QRectF &boundRect,
                             const SCgConstType &type, const SCgNodeStructType &type_struct,
-                            bool useThemeFill)
+                            bool useThemeFill, bool temporary)
 {
 
     // Use the theme's base color as the node fill.  In the light theme this is
@@ -355,13 +362,15 @@ void SCgAlphabet::paintNode(QPainter *painter, const QColor &color, const QRectF
     }
 
 
-    // drawing of border
-    QPen pen = QPen(QBrush(color, Qt::SolidPattern), 4, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin);
-    QBrush brush = QBrush(brush_color, Qt::SolidPattern);
+    // Uniform line-art style: every node has the same optical weight.
+    QPen pen(QBrush(color, Qt::SolidPattern), 1.7, temporary ? Qt::DashLine : Qt::SolidLine,
+             Qt::RoundCap, Qt::RoundJoin);
+    QBrush brush(brush_color, Qt::SolidPattern);
     painter->setPen(pen);
     painter->setBrush(brush);
 
-    QRectF bound = boundRect.adjusted(2, 2, -2, -2);
+    const QRectF bound = boundRect.adjusted(1.5, 1.5, -1.5, -1.5);
+    QPainterPath outline;
 
     if (type_struct == StructType_NotDefine)
     {
@@ -369,35 +378,52 @@ void SCgAlphabet::paintNode(QPainter *painter, const QColor &color, const QRectF
         return;
     }
 
-    if (type == Const)
+    switch (type)
     {
-        painter->drawEllipse(bound);
-
-        QPainterPath clipPath;
-        clipPath.addEllipse(bound.adjusted(1,1,-1,-1));
-        painter->setClipPath(clipPath, Qt::IntersectClip);
-
-        paintStruct(painter, color, bound, type_struct);
-    }else
+    case Const:
+        outline.addEllipse(bound);
+        break;
+    case Var:
     {
-        if (type == Var)
-        {
-            painter->scale(0.9f, 0.9f);
-            painter->drawRect(bound);
-
-            QPainterPath clipPath;
-            clipPath.addRect(bound);
-            painter->setClipPath(clipPath, Qt::IntersectClip);
-            paintStruct(painter, color, bound, type_struct);
-        }
-
+        const QRectF r = bound.adjusted(1.2, 1.2, -1.2, -1.2);
+        outline.addRect(r);
+        break;
     }
+    case Meta:
+    {
+        const QPointF c = bound.center();
+        const qreal d = qMin(bound.width(), bound.height()) / 2.0;
+        outline.moveTo(c + QPointF(0, -d));
+        outline.lineTo(c + QPointF(d, 0));
+        outline.lineTo(c + QPointF(0, d));
+        outline.lineTo(c + QPointF(-d, 0));
+        outline.closeSubpath();
+        break;
+    }
+    default:
+        break;
+    }
+
+    if (outline.isEmpty())
+        return;
+
+    painter->drawPath(outline);
+    painter->save();
+    painter->setClipPath(outline, Qt::IntersectClip);
+
+    QPen glyphPen = pen;
+    glyphPen.setStyle(Qt::SolidLine);
+    glyphPen.setWidthF(1.35);
+    painter->setPen(glyphPen);
+    painter->setBrush(Qt::NoBrush);
+    paintStruct(painter, color, bound, type_struct);
+    painter->restore();
 }
 
 void SCgAlphabet::paintStruct(QPainter *painter, const QColor &color,
                               const QRectF &boundRect, const SCgNodeStructType &type)
 {
-    QPen pen = QPen(QBrush(color, Qt::SolidPattern), 2, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin);
+    QPen pen = QPen(QBrush(color, Qt::SolidPattern), 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     painter->setPen(pen);
 
     // structure types
@@ -412,7 +438,7 @@ void SCgAlphabet::paintStruct(QPainter *painter, const QColor &color,
         const QRectF r = boundRect.adjusted(w * 0.28, h * 0.28,
                                             -w * 0.28, -h * 0.28);
         QPen hashPen = painter->pen();
-        hashPen.setWidthF(1.8);
+        hashPen.setWidthF(1.35);
         painter->setPen(hashPen);
         painter->setBrush(Qt::NoBrush);
 
@@ -491,6 +517,26 @@ void SCgAlphabet::paintStruct(QPainter *painter, const QColor &color,
         painter->drawLine(boundRect.topLeft(), boundRect.bottomRight());
         painter->drawLine(boundRect.topRight(), boundRect.bottomLeft());
         painter->drawLine(boundRect.left(), boundRect.center().y(), boundRect.right(), boundRect.center().y());
+        break;
+
+    case StructType_SuperGroup:
+    {
+        painter->drawLine(boundRect.topLeft(), boundRect.bottomRight());
+        painter->drawLine(boundRect.topRight(), boundRect.bottomLeft());
+        painter->drawLine(boundRect.left(), boundRect.center().y(), boundRect.right(), boundRect.center().y());
+        const qreal r = qMin(boundRect.width(), boundRect.height()) * 0.16;
+        painter->drawEllipse(boundRect.center(), r, r);
+        break;
+    }
+
+    case StructType_Terminal:
+        // A short "connector" mark, distinct from group/relation.
+        painter->drawLine(boundRect.left() + boundRect.width() * 0.18,
+                          boundRect.center().y(),
+                          boundRect.right() - boundRect.width() * 0.18,
+                          boundRect.center().y());
+        painter->drawLine(boundRect.center().x(), boundRect.center().y(),
+                          boundRect.center().x(), boundRect.bottom() - boundRect.height() * 0.18);
         break;
 
     default:
@@ -694,7 +740,11 @@ void SCgAlphabet::paintContour(QPainter *painter, SCgContour *contour)
     if (contour->constType() == SCgAlphabet::Var)
         pen.setDashPattern(msPermVarAccesDashPattern);
 
-    QBrush brush(contour->colorBack(), Qt::SolidPattern);
+    QColor back = contour->colorBack();
+    // Contours used a translucent fill by default; users perceived it as a
+    // blur over the graph.  Keep the classic solid light fill.
+    back.setAlpha(255);
+    QBrush brush(back, Qt::SolidPattern);
 
     painter->setPen(pen);
     painter->setBrush(brush);

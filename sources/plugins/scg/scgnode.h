@@ -78,6 +78,9 @@ public:
     //! Returns structure type of this node
     SCgAlphabet::SCgNodeStructType structType() const;
 
+    //! Permanency (permanent/temporary) parsed from a 4-part type alias.
+    SCgAlphabet::SCgPermType permType() const { return mPermType; }
+
 
     // ------ Contents ------
     /*! Shows content
@@ -132,6 +135,7 @@ private:
     QSizeF mSize;
 
     SCgAlphabet::SCgNodeStructType mStructType;
+    SCgAlphabet::SCgPermType mPermType;
 
     /*! Content visibility flag
       */

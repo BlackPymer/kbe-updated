@@ -20,7 +20,7 @@ qreal SCgContour::CornerRadius = 20.f;
 qreal SCgContour::BorderDistance = 20.f;
 
 SCgContour::SCgContour() :
-        mColorBack(QColor(250, 250, 250, 164))
+        mColorBack(QColor(250, 250, 250, 255))
 {
     setFlag(QGraphicsItem::ItemIsMovable, true);
     //setFlag(QGraphicsItem::ItemClipsChildrenToShape, true);

@@ -24,11 +24,12 @@ SCgNode::SCgNode(QGraphicsItem *parent) :
     SCgObject(parent),
     SCgContent(),
     mStructType(SCgAlphabet::StructUnknown),
+    mPermType(SCgAlphabet::Permanent),
     mIsContentVisible(false),
     mContentViewer(0),
     mBus(0)
 {
-    mSize = QSizeF(19.f, 19.f);
+    mSize = QSizeF(22.f, 22.f);
     setFlag(QGraphicsItem::ItemIsMovable, true);
     setToolTip(QObject::tr("sc.g-node"));
     setZValue(2);
@@ -81,6 +82,10 @@ void SCgNode::updateType()
         structIndex = 3;
 
     mStructType = SCgAlphabet::getInstance().aliasToStructCode(part(structIndex, "general"));
+
+    mPermType = SCgAlphabet::getInstance().aliasToPermanencyCode(permanency);
+    if (mPermType == SCgAlphabet::PermUnknown)
+        mPermType = SCgAlphabet::Permanent;
 }
 
 QRectF SCgNode::boundingRect() const
@@ -125,6 +130,18 @@ QPainterPath SCgNode::shape() const
         case SCgAlphabet::Var:
             path.addRect(boundRect);
             break;
+
+        case SCgAlphabet::Meta:
+        {
+            QPolygonF diamond;
+            diamond << QPointF(0, boundRect.top())
+                    << QPointF(boundRect.right(), 0)
+                    << QPointF(0, boundRect.bottom())
+                    << QPointF(boundRect.left(), 0);
+            path.addPolygon(diamond);
+            path.closeSubpath();
+            break;
+        }
 
         default:
             break;
@@ -245,7 +262,8 @@ void SCgNode::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, Q
 
         // The classic SCg look: no shadow/glow, clean outlines.  This also
         // avoids any half-painted trails while dragging vertices.
-        SCgAlphabet::getInstance().paintNode(painter, mColor, boundRect, mConstType, mStructType);
+        SCgAlphabet::getInstance().paintNode(painter, mColor, boundRect, mConstType, mStructType,
+                                                  true, mPermType == SCgAlphabet::Temporary);
         painter->restore();
 
         if (isContentData())

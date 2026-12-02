@@ -143,6 +143,8 @@ QString GwfObjectInfoReader::normalizeTypeAlias(const QString &type, int objectT
         if (value == "symmetry" || value == "asymmetry" || value == "tuple") return "tuple";
         if (value == "attribute" || value == "role") return "role";
         if (value == "atom" || value == "group") return "group";
+        if (value == "super_group") return "super_group";
+        if (value == "terminal") return "terminal";
         if (value == "relation") return "relation";
         if (value == "material") return "material";
         if (value == "not_define") return "not_define";
