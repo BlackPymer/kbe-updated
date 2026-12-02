@@ -23,8 +23,12 @@ mkdir -p "$DIST/qtplugins/iconengines" "$DIST/qtplugins/platforminputcontexts"
 mkdir -p "$DIST/qtplugins/wayland-shell-integration"
 mkdir -p "$DIST/qtplugins/wayland-graphics-integration-client"
 mkdir -p "$DIST/example/ru/space"
+mkdir -p "$DIST/tools" "$DIST/docs"
 
 cp "$BUILD/bin/kbe" "$DIST/kbe"
+cp "$ROOT/tools/kbe_mcp.py" "$DIST/tools/kbe_mcp.py"
+cp "$ROOT/docs/MCP.md" "$DIST/docs/MCP.md"
+cp "$ROOT/docs/COLLABORATION.md" "$DIST/docs/COLLABORATION.md"
 cp "$BUILD/bin/plugins/scg.so" "$DIST/plugins/"
 if [ -f "$BUILD/bin/plugins/scs.so" ]; then
     cp "$BUILD/bin/plugins/scs.so" "$DIST/plugins/"
@@ -123,6 +127,10 @@ KBE Studio 0.5.0 (build r6) — Linux x86_64
 Почему не просто ./kbe:
   run-kbe.sh подставляет в LD_LIBRARY_PATH/QT_PLUGIN_PATH библиотеки и
   плагины Qt, которые лежат рядом в папках lib/ и qtplugins/.
+
+MCP для агентов:
+  tools/kbe_mcp.py — stdio MCP-сервер, подключается к live-сессии как гость.
+  Настройка и список tools: docs/MCP.md
 
 Проверка live-сервера (без сторонних серверов):
   1. Откройте example/ru/space/sun_system.gwf.
