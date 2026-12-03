@@ -746,31 +746,11 @@ void SCgAlphabet::paintContour(QPainter *painter, SCgContour *contour)
     if (contour->constType() == SCgAlphabet::Var)
         pen.setDashPattern(msPermVarAccesDashPattern);
 
-    QColor back = contour->colorBack();
-    // Contours used a translucent fill by default; users perceived it as a
-    // blur over the graph.  Keep the fill solid.  Legacy light fills follow
-    // the current theme with a subtle accent tint so they stay visible on
-    // both light and dark canvases; explicit custom fills are preserved.
-    const QPalette pal = qApp->palette();
-    const bool darkTheme = pal.color(QPalette::Window).lightness() < 128;
-    const bool legacyFill = !back.isValid()
-            || back.rgb() == QColor(250, 250, 250).rgb()
-            || back.rgb() == QColor(238, 242, 248).rgb();
-    if (legacyFill || (darkTheme && back.lightness() > 160))
-    {
-        const QColor base = pal.color(QPalette::Base);
-        const QColor accent = pal.color(QPalette::Highlight);
-        const auto mix = [](int a, int b) { return (a * 86 + b * 14) / 100; };
-        back = QColor(mix(base.red(), accent.red()),
-                      mix(base.green(), accent.green()),
-                      mix(base.blue(), accent.blue()),
-                      255);
-    }
-    back.setAlpha(255);
-    QBrush brush(back, Qt::SolidPattern);
-
+    // Contours are hollow outlines, as in the original KBE.  They must not
+    // paint a background fill: objects inside stay visible and nothing is
+    // covered.
     painter->setPen(pen);
-    painter->setBrush(brush);
+    painter->setBrush(Qt::NoBrush);
 
     painter->drawPath(contour->shapeNormal());
 }

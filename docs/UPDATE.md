@@ -8,7 +8,7 @@ The portable archives include `tools/kbe_update.py` and a small launcher:
 | Windows | `update.cmd` |
 
 Both launchers pass their arguments to the Python script. The script checks
-the rolling GitHub release, compares revisions (for example `r10` → `r11`),
+the rolling GitHub release, compares revisions (for example `r11` → `r12`),
 downloads the matching ZIP and replaces the installation directory. There is
 no third-party update server: only GitHub releases are used.
 

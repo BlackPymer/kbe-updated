@@ -20,15 +20,14 @@ qreal SCgContour::CornerRadius = 20.f;
 qreal SCgContour::BorderDistance = 20.f;
 
 SCgContour::SCgContour() :
-        mColorBack(QColor(238, 242, 248, 255))
+        mColorBack(QColor(250, 250, 250, 164))
 {
     setFlag(QGraphicsItem::ItemIsMovable, true);
     //setFlag(QGraphicsItem::ItemClipsChildrenToShape, true);
     setToolTip(QObject::tr("sc.g-contour"));
-    // Contours are filled regions, not overlays: keep them behind buses,
-    // arrows and nodes so the fill covers the canvas/grid without hiding the
-    // objects that belong to the contour.
-    mDefaultZValue = -1;
+    // Hollow outlines draw over the graph without covering it, matching the
+    // original KBE stacking order.
+    mDefaultZValue = 7;
     setZValue(mDefaultZValue);
 }
 

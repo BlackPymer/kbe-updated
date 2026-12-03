@@ -42,6 +42,16 @@ int main(int argc, char *argv[])
 #ifdef Q_OS_LINUX
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORMTHEME"))
         qputenv("QT_QPA_PLATFORMTHEME", "gtk3");
+
+    // Qt 5 widgets do not draw client-side decorations.  On Wayland desktops
+    // (GNOME in particular) that leaves the window without a title bar, so
+    // the minimize/maximize/close buttons disappear and the window cannot be
+    // dragged.  XWayland provides the same native frame as the original KBE.
+    // Set QT_QPA_PLATFORM=wayland explicitly to opt back into native Wayland.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")
+            && qgetenv("XDG_SESSION_TYPE").toLower() == "wayland"
+            && !qEnvironmentVariableIsEmpty("DISPLAY"))
+        qputenv("QT_QPA_PLATFORM", "xcb");
 #endif
 
     QApplication a(argc, argv);
