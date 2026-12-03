@@ -362,6 +362,8 @@ def relaunch(install_dir: Path) -> None:
 
 
 def main() -> int:
+    if sys.version_info < (3, 8):
+        die("Python 3.8 or newer is required")
     parser = argparse.ArgumentParser(
         description="Check for and install the latest KBE Studio build.")
     parser.add_argument("--check", action="store_true",

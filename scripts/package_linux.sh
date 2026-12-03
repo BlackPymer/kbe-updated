@@ -134,7 +134,15 @@ cat > "$DIST/update.sh" <<'EOF'
 set -euo pipefail
 DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 PY=python3
-command -v python3 >/dev/null 2>&1 || PY=python
+if ! command -v python3 >/dev/null 2>&1; then
+    PY=python
+fi
+if ! command -v "$PY" >/dev/null 2>&1; then
+    echo "Python 3 is required for the updater." >&2
+    echo "Download the latest build manually:" >&2
+    echo "  https://github.com/BlackPymer/kbe-updated/releases/latest" >&2
+    exit 1
+fi
 exec "$PY" "$DIR/tools/kbe_update.py" --install-dir "$DIR" "$@"
 EOF
 chmod +x "$DIST/update.sh"
