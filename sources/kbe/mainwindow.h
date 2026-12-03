@@ -19,7 +19,6 @@ namespace Ui {
 
 class QSignalMapper;
 class QUndoGroup;
-class QGraphicsBlurEffect;
 class QKeyEvent;
 class QStackedWidget;
 class QLabel;
@@ -143,9 +142,6 @@ private:
     QToolBar *mToolBarFile;
     //! Tool bar for edit functions
     QToolBar *mToolBarEdit;
-
-    //! Blur effect
-    QGraphicsBlurEffect *mBlurEffect;
 
     //! Maximum size of list with recently opened files.
     enum { MaxRecentFiles = 5 };

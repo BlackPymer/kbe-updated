@@ -7,6 +7,8 @@
 > [github.com/ostis-dev/kbe](https://github.com/ostis-dev/kbe) — this project is
 > a modernized fork of that repository. The upstream OSTIS project is the
 > original source of KBE, the SCg semantic-graph editor and the GWF/SCS formats.
+>
+> **Fork maintainer:** [BlackPymer](https://github.com/BlackPymer)
 
 A modernized fork of [ostis-dev/kbe](https://github.com/ostis-dev/kbe) — the
 legacy OSTIS knowledge-base source editor. The original application is a Qt/C++
@@ -129,7 +131,7 @@ cmake --build build --parallel
 ./scripts/package_linux.sh
 ```
 
-Creates `dist/KBE-Studio-0.5.0-r8-linux-x86_64.zip` with the application, Qt
+Creates `dist/KBE-Studio-0.5.0-r9-linux-x86_64.zip` with the application, Qt
 libraries/plugins and a `run-kbe.sh` launcher. Recipient platform: **Linux
 x86_64, Ubuntu 24.04+** (the binary is built against glibc 2.39). They only
 need to unzip and run:
@@ -142,7 +144,7 @@ chmod +x run-kbe.sh
 ### Portable Windows package
 
 The Windows CI job produces
-`dist/KBE-Studio-0.5.0-r8-windows-x86_64.zip` (MSYS2 UCRT64, Qt 5.15). Unzip
+`dist/KBE-Studio-0.5.0-r9-windows-x86_64.zip` (MSYS2 UCRT64, Qt 5.15). Unzip
 and run `kbe.exe`; the archive bundles Qt, the platform/image plugins and the
 MinGW runtime, so no separate Qt or MSYS2 installation is needed. The SCS
 plugin is not included in the Windows build.

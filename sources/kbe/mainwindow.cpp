@@ -37,7 +37,6 @@
 #include <QUndoGroup>
 #include <QMessageBox>
 #include <QUrl>
-#include <QGraphicsBlurEffect>
 #include <QCloseEvent>
 #include <QSettings>
 #include <QDockWidget>
@@ -49,6 +48,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QUrlQuery>
+#include <QScreen>
 
 MainWindow* MainWindow::mInstance = 0;
 
@@ -130,10 +130,15 @@ MainWindow::MainWindow(QWidget *parent)
     new PluginManager();
     PluginManager::instance()->initialize(Config::pathPlugins.absolutePath());
 
-    // blur effect
-    mBlurEffect = new QGraphicsBlurEffect(this);
-    mBlurEffect->setEnabled(false);
-    setGraphicsEffect(mBlurEffect);
+    // Use the native window frame.  A QGraphicsEffect installed on a
+    // top-level window forces Qt to render it off-screen on Windows and can
+    // leave the caption buttons invisible, so the old blur effect is gone.
+    setWindowFlags((windowFlags() & ~Qt::FramelessWindowHint)
+                   | Qt::WindowTitleHint
+                   | Qt::WindowSystemMenuHint
+                   | Qt::WindowMinimizeButtonHint
+                   | Qt::WindowMaximizeButtonHint
+                   | Qt::WindowCloseButtonHint);
 
     // restore geometry from settings; keep a comfortable minimum size
     QSettings settings;
@@ -141,6 +146,25 @@ MainWindow::MainWindow(QWidget *parent)
     setMinimumSize(960, 640);
     if (width() < 1000 || height() < 660)
         resize(1120, 720);
+
+    // A saved full-screen state or a monitor that is no longer attached can
+    // leave the title bar outside the screen.  Fall back to a normal window
+    // that is fully visible.
+    if (windowState() & Qt::WindowFullScreen)
+        setWindowState(windowState() & ~Qt::WindowFullScreen);
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+    {
+        const QRect available = screen->availableGeometry();
+        QRect frame = frameGeometry();
+        if (!available.intersects(frame))
+        {
+            resize(qMin(width(), available.width() - 80),
+                   qMin(height(), available.height() - 80));
+            move(available.center() - rect().center());
+        }
+        else if (frame.top() < available.top())
+            move(frame.left(), available.top());
+    }
 
     setAcceptDrops(true);
 
@@ -184,7 +208,6 @@ MainWindow::~MainWindow()
 
     // mTabWidget and mWelcome are owned by mCentralStack, which is the
     // central widget of this window and is destroyed by QMainWindow.
-    delete mBlurEffect;
     delete mToolBarFile;
     delete mToolBarEdit;
     delete ui;
@@ -734,7 +757,6 @@ void MainWindow::onFileOpen(QString fileName)
         QString selectedFilter;
         QFileDialog dlg;
 
-        mBlurEffect->setEnabled(true);
         dlg.setDirectory(mLastDir);
         fileName = dlg.getOpenFileName(this,
                                        tr("Open file"),
@@ -744,7 +766,6 @@ void MainWindow::onFileOpen(QString fileName)
                                        options);
         if (!fileName.isEmpty())
             mLastDir = QFileInfo(fileName).absoluteDir();
-        mBlurEffect->setEnabled(false);
     }
 
     if (!fileName.isEmpty() && QFile::exists(fileName))
@@ -861,14 +882,12 @@ void MainWindow::onFileSaveAs(QWidget* window)
     if (suggested.isEmpty())
         suggested = tr("untitled.gwf");
     QString fileName = mLastDir.absoluteFilePath(suggested);
-    mBlurEffect->setEnabled(true);
     fileName = QFileDialog::getSaveFileName(this,
                                             tr("Save file to .."),
                                             fileName,
                                             formatsStr,
                                             &selectedFilter,
                                             options);
-    mBlurEffect->setEnabled(false);
     if(fileName.isEmpty())
         return;
 
@@ -948,6 +967,7 @@ void MainWindow::onHelpAbout()
                           "<li>Denis Koronchik</li>"
                           "<li>Gumbar Ilya (zooner)</li>"
                           "<li>Harkunov Evgeny (filosov)</li>"
+                          "<li>BlackPymer (KBE Studio fork)</li>"
                           "</ul>%6:<ul>"
                           "<li>Witkowsky Dmitry (wagos)</li>"
                           "<li>Aliaksei Palkanau (lifus)</li>"
