@@ -58,7 +58,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows x86_64 (MinGW / Qt 5.15)
+    name: Windows x86_64 (UCRT64 / Qt 5.15)
     runs-on: windows-2022
 
     steps:
@@ -68,16 +68,17 @@ jobs:
       - name: Set up MSYS2
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-qt5-base
-            mingw-w64-x86_64-qt5-tools
-            mingw-w64-x86_64-qt5-svg
-            mingw-w64-x86_64-qt5-imageformats
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt5-base
+            mingw-w64-ucrt-x86_64-qt5-tools
+            mingw-w64-ucrt-x86_64-qt5-svg
+            mingw-w64-ucrt-x86_64-qt5-imageformats
+            mingw-w64-ucrt-x86_64-ntldd
             make
             zip
             p7zip
@@ -87,7 +88,7 @@ jobs:
         run: |
           cmake -S sources -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH=/mingw64 \
+            -DCMAKE_PREFIX_PATH="$MINGW_PREFIX" \
             -DKBE_BUILD_SCS=OFF \
             -DKBE_BUILD_TESTS=OFF
 
@@ -99,32 +100,60 @@ jobs:
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          DIST="dist/KBE-Studio-0.5.0-r8-windows-x86_64"
+          VERSION="0.5.0"
+          REVISION="$(sed -n 's/.*BUILD_REVISION "\([^"]*\)".*/\1/p' sources/kbe/version.h)"
+          [ -n "$REVISION" ] || REVISION="r8"
+          NAME="KBE-Studio-${VERSION}-${REVISION}-windows-x86_64"
+          DIST="dist/$NAME"
+
           rm -rf "$DIST"
-          mkdir -p "$DIST/plugins" "$DIST/example/ru/space" "$DIST/docs"
+          mkdir -p "$DIST/plugins" "$DIST/tools" "$DIST/docs" \
+                   "$DIST/example/ru/space"
 
           cp build/bin/kbe.exe "$DIST/"
           cp build/bin/plugins/scg.dll "$DIST/plugins/"
-          cp tools/kbe_mcp.py "$DIST/"
+          [ -f build/bin/plugins/scgplugin.json ] && \
+              cp build/bin/plugins/scgplugin.json "$DIST/plugins/" || true
+          cp tools/kbe_mcp.py "$DIST/tools/"
           cp docs/MCP.md "$DIST/docs/"
-          cp example/ru/space/sun_system.gwf "$DIST/example/ru/space/"
+          cp docs/COLLABORATION.md "$DIST/docs/"
+          cp -r example/ru/space/. "$DIST/example/ru/space/"
 
           # Qt runtime, platform plugin, image formats, MinGW runtime.
-          windeployqt --release --no-translations --no-opengl-sw \
+          windeployqt-qt5 --release --no-translations --no-opengl-sw \
             --compiler-runtime --dir "$DIST" "$DIST/kbe.exe"
 
-          # scg.dll imports QtXml, which kbe.exe itself may not import.
-          cp /mingw64/bin/Qt5Xml.dll "$DIST/" 2>/dev/null || true
-          cp /mingw64/bin/Qt5Svg.dll "$DIST/" 2>/dev/null || true
-          # MSYS2/MinGW DLLs may already be copied by windeployqt.
-          for dll in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
-              [ -f "$DIST/$dll" ] || cp "/mingw64/bin/$dll" "$DIST/" 2>/dev/null || true
+          # Libraries imported by the plugin but not by kbe.exe itself.
+          for dll in Qt5Xml.dll Qt5Svg.dll; do
+              [ -f "$DIST/$dll" ] || cp "$MINGW_PREFIX/bin/$dll" "$DIST/" 2>/dev/null || true
           done
 
-          cat > "$DIST/qt.conf" <<'EOF'
-          [Paths]
-          Plugins=.
-          EOF
+          # windeployqt copies Qt DLLs but not their MinGW/third-party
+          # dependencies.  Pull in the full transitive closure so the zip
+          # runs on machines without MSYS2 installed.
+          copy_deps() {
+              ( ntldd -R "$1" 2>/dev/null || true ) \
+                | sed -n 's/.*=> \(.*\) (0x[0-9a-fA-F]*)$/\1/p' \
+                | while read -r dll; do
+                      [ -n "$dll" ] || continue
+                      dll_u="$(cygpath -u "$dll" 2>/dev/null || echo "$dll")"
+                      case "$dll_u" in
+                          */ucrt64/bin/*)
+                              base="$(basename "$dll_u")"
+                              if [ ! -f "$DIST/$base" ]; then
+                                  cp "$dll_u" "$DIST/$base"
+                              fi
+                              ;;
+                      esac
+                  done
+          }
+          copy_deps "$DIST/kbe.exe"
+          [ -f "$DIST/plugins/scg.dll" ] && copy_deps "$DIST/plugins/scg.dll" || true
+          find "$DIST" -type f -iname '*.dll' | while read -r dll; do
+              copy_deps "$dll"
+          done
+
+          printf '[Paths]\nPlugins=.\n' > "$DIST/qt.conf"
 
           cat > "$DIST/README-Windows.txt" <<'EOF'
           KBE Studio 0.5.0 — Windows x86_64
@@ -143,13 +172,12 @@ jobs:
             4. Для интернета используйте Tailscale/VPN или проброс TCP 47654.
                Сторонние облачные серверы не используются.
 
-          MCP для агентов: kbe_mcp.py, документация в docs/MCP.md.
+          MCP для агентов: tools/kbe_mcp.py, документация в docs/MCP.md.
           EOF
 
           cd dist
-          rm -f "KBE-Studio-0.5.0-r8-windows-x86_64.zip"
-          7z a -tzip "KBE-Studio-0.5.0-r8-windows-x86_64.zip" \
-            "KBE-Studio-0.5.0-r8-windows-x86_64" >/dev/null
+          rm -f "$NAME.zip"
+          7z a -tzip "$NAME.zip" "$NAME" >/dev/null
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
