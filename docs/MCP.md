@@ -33,6 +33,9 @@ etc.):
 `KBE_URL` may be a LAN address, a Tailscale `100.x` address, a `https://host`
 proxied by Tailscale Serve, or a full `/join?code=...` invite link.
 
+On Windows the Python launcher is usually `python` or `py` rather than
+`python3`; use whichever is on `PATH` in the `command` field.
+
 Optional:
 
 ```text
