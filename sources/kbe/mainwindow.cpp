@@ -147,23 +147,38 @@ MainWindow::MainWindow(QWidget *parent)
     if (width() < 1000 || height() < 660)
         resize(1120, 720);
 
-    // A saved full-screen state or a monitor that is no longer attached can
-    // leave the title bar outside the screen.  Fall back to a normal window
-    // that is fully visible.
+    // A saved full-screen state, a monitor that is no longer attached, or a
+    // window larger than the current screen can leave the title bar (and its
+    // minimize/maximize/close buttons) outside the visible area.  Restore a
+    // normal, fully visible window in that case.
     if (windowState() & Qt::WindowFullScreen)
         setWindowState(windowState() & ~Qt::WindowFullScreen);
-    if (QScreen *screen = QGuiApplication::primaryScreen())
+    if (!(windowState() & (Qt::WindowMaximized | Qt::WindowFullScreen)))
     {
-        const QRect available = screen->availableGeometry();
-        QRect frame = frameGeometry();
-        if (!available.intersects(frame))
+        if (QScreen *screen = QGuiApplication::primaryScreen())
         {
-            resize(qMin(width(), available.width() - 80),
-                   qMin(height(), available.height() - 80));
-            move(available.center() - rect().center());
+            const QRect available = screen->availableGeometry();
+            QRect frame = frameGeometry();
+            if (frame.width() > available.width()
+                    || frame.height() > available.height())
+            {
+                resize(qMin(width(), available.width() - 60),
+                       qMin(height(), available.height() - 60));
+                frame = frameGeometry();
+            }
+
+            QPoint pos = frame.topLeft();
+            if (!available.intersects(frame))
+                pos = available.center() - rect().center();
+            else
+            {
+                pos.setX(qBound(available.left(), pos.x(),
+                                available.right() - frame.width()));
+                pos.setY(qBound(available.top(), pos.y(),
+                                available.bottom() - frame.height()));
+            }
+            move(pos);
         }
-        else if (frame.top() < available.top())
-            move(frame.left(), available.top());
     }
 
     setAcceptDrops(true);
