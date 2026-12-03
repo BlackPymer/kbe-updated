@@ -160,9 +160,12 @@ On pushes it packages both platforms and publishes downloadable releases:
 - branch `main` → rolling **latest** release;
 - tag `v0.5.0` (or any `v*`) → versioned release.
 
-Windows currently ships the SCg graph editor; the optional SCS text-editor
-plugin is disabled there because it needs a Windows build of the ANTLR3 C
-runtime. Live collaboration and the MCP bridge are cross-platform.
+Both jobs run the full regression suite, including the live-session server /
+client tests, and the Windows job also starts the packaged `kbe.exe` to verify
+that the deployed Qt runtime and plugins load. Windows currently ships the SCg
+graph editor; the optional SCS text-editor plugin is disabled there because it
+needs a Windows build of the ANTLR3 C runtime. Live collaboration and the MCP
+bridge are cross-platform.
 
 ### Tests
 

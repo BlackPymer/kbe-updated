@@ -199,7 +199,6 @@ jobs:
           7z a -tzip "$NAME.zip" "$NAME" >/dev/null
 
       - name: Smoke test packaged build
-        continue-on-error: true
         shell: msys2 {0}
         run: |
           set -euo pipefail
