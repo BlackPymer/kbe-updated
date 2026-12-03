@@ -189,6 +189,18 @@ jobs:
           rm -f "$NAME.zip"
           7z a -tzip "$NAME.zip" "$NAME" >/dev/null
 
+      - name: Smoke test packaged build
+        continue-on-error: true
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          NAME="$(basename "$(ls -d dist/KBE-Studio-*-windows-x86_64)")"
+          cd "dist/$NAME"
+          rm -f smoke.png
+          ./kbe.exe --screenshot smoke.png
+          test -s smoke.png
+          ls -l smoke.png
+
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
