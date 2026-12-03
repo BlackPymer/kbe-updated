@@ -40,7 +40,11 @@ set_target_properties(scg PROPERTIES
 if (WIN32)
     # ELF shared libraries export every symbol; PE DLLs do not.  The Windows
     # regression tests link against scg, so export its API explicitly.
-    set_target_properties(scg PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    if (MINGW)
+        target_link_options(scg PRIVATE -Wl,--export-all-symbols)
+    else()
+        set_target_properties(scg PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    endif()
 endif()
 
 # Keep the plugin metadata next to the binary for debugging/inspection.
