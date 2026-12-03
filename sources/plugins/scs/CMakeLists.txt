@@ -54,4 +54,5 @@ set_target_properties(scs PROPERTIES
     PREFIX ""
     OUTPUT_NAME "scs"
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/plugins
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/plugins
 )

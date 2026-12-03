@@ -50,29 +50,150 @@ jobs:
       - name: Package portable Linux build
         run: ./scripts/package_linux.sh
 
-      - name: Upload workflow artifact
+      - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
           name: KBE-Studio-linux-x86_64
           path: dist/*.zip
           if-no-files-found: error
 
+  windows:
+    name: Windows x86_64 (MinGW / Qt 5.15)
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-qt5-base
+            mingw-w64-x86_64-qt5-tools
+            mingw-w64-x86_64-qt5-svg
+            mingw-w64-x86_64-qt5-imageformats
+            make
+            zip
+            p7zip
+
+      - name: Configure
+        shell: msys2 {0}
+        run: |
+          cmake -S sources -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH=/mingw64 \
+            -DKBE_BUILD_SCS=OFF \
+            -DKBE_BUILD_TESTS=OFF
+
+      - name: Build
+        shell: msys2 {0}
+        run: cmake --build build --parallel "$(nproc)"
+
+      - name: Package portable Windows build
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          DIST="dist/KBE-Studio-0.5.0-r8-windows-x86_64"
+          rm -rf "$DIST"
+          mkdir -p "$DIST/plugins" "$DIST/example/ru/space" "$DIST/docs"
+
+          cp build/bin/kbe.exe "$DIST/"
+          cp build/bin/plugins/scg.dll "$DIST/plugins/"
+          cp tools/kbe_mcp.py "$DIST/"
+          cp docs/MCP.md "$DIST/docs/"
+          cp example/ru/space/sun_system.gwf "$DIST/example/ru/space/"
+
+          # Qt runtime, platform plugin, image formats, MinGW runtime.
+          windeployqt --release --no-translations --no-opengl-sw \
+            --compiler-runtime --dir "$DIST" "$DIST/kbe.exe"
+
+          # scg.dll imports QtXml, which kbe.exe itself may not import.
+          cp /mingw64/bin/Qt5Xml.dll "$DIST/" 2>/dev/null || true
+          cp /mingw64/bin/Qt5Svg.dll "$DIST/" 2>/dev/null || true
+          # MSYS2/MinGW DLLs may already be copied by windeployqt.
+          for dll in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
+              [ -f "$DIST/$dll" ] || cp "/mingw64/bin/$dll" "$DIST/" 2>/dev/null || true
+          done
+
+          cat > "$DIST/qt.conf" <<'EOF'
+          [Paths]
+          Plugins=.
+          EOF
+
+          cat > "$DIST/README-Windows.txt" <<'EOF'
+          KBE Studio 0.5.0 — Windows x86_64
+          =================================
+
+          Запуск: kbe.exe
+
+          Это сборка SCg-редактора под Windows. SCS-плагин в Windows-сборку
+          не включён (для него нужен отдельный ANTLR3 C runtime).
+
+          Live-сессии:
+            1. Откройте .gwf.
+            2. Live → Start / join live session → Start hosting.
+            3. Дайте коллеге ссылку http://<IP>:47654/join?code=XXXXXX
+               или подключитесь сами через Join.
+            4. Для интернета используйте Tailscale/VPN или проброс TCP 47654.
+               Сторонние облачные серверы не используются.
+
+          MCP для агентов: kbe_mcp.py, документация в docs/MCP.md.
+          EOF
+
+          cd dist
+          rm -f "KBE-Studio-0.5.0-r8-windows-x86_64.zip"
+          7z a -tzip "KBE-Studio-0.5.0-r8-windows-x86_64.zip" \
+            "KBE-Studio-0.5.0-r8-windows-x86_64" >/dev/null
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KBE-Studio-windows-x86_64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [linux, windows]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Download Linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: KBE-Studio-linux-x86_64
+          path: release-assets
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: KBE-Studio-windows-x86_64
+          path: release-assets
+
       # Publishes a downloadable release:
       #  - branch build: updates the "latest" release
       #  - tag build:   creates a versioned release (e.g. v0.5.0)
       - name: Publish GitHub release
-        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && format('KBE Studio {0}', github.ref_name) || 'KBE Studio — latest build' }}
           body: |
-            Automated Linux x86_64 build of KBE Studio 0.5.0 (Qt 5.15).
+            Automated builds of KBE Studio 0.5.0 (Qt 5.15).
 
-            - Ubuntu 24.04+ / glibc 2.39, X11 or Wayland
-            - Unzip the archive and run `./run-kbe.sh`
+            - Linux x86_64: Ubuntu 24.04+, glibc 2.39, X11/Wayland — run `./run-kbe.sh`
+            - Windows x86_64: MinGW build — run `kbe.exe`
+            - Live collaboration works between Linux and Windows hosts/guests
+            - MCP bridge included in both archives where shipped
             - Commit: ${{ github.sha }}
-          files: dist/*.zip
+          files: release-assets/*.zip
           fail_on_unmatched_files: true
           make_latest: true
         env:

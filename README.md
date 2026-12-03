@@ -142,13 +142,19 @@ chmod +x run-kbe.sh
 ### CI and releases
 
 GitHub Actions (`.github/workflows/build.yml`) builds and tests the project on
-Ubuntu 24.04 for every push and pull request. On pushes it also packages the
-portable Linux zip and publishes it as a downloadable release:
+every push and pull request:
+
+- **Linux x86_64** on Ubuntu 24.04;
+- **Windows x86_64** with MSYS2/MinGW and Qt 5.15.
+
+On pushes it packages both platforms and publishes downloadable releases:
 
 - branch `main` → rolling **latest** release;
 - tag `v0.5.0` (or any `v*`) → versioned release.
 
-The same zip is attached to the workflow run as an artifact.
+Windows currently ships the SCg graph editor; the optional SCS text-editor
+plugin is disabled there because it needs a Windows build of the ANTLR3 C
+runtime. Live collaboration and the MCP bridge are cross-platform.
 
 ### Tests
 

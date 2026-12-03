@@ -34,6 +34,7 @@ set_target_properties(scg PROPERTIES
     PREFIX ""
     OUTPUT_NAME "scg"
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/plugins
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/plugins
 )
 
 # Keep the plugin metadata next to the binary for debugging/inspection.
