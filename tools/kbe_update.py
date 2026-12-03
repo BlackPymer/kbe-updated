@@ -233,6 +233,17 @@ def safe_extract(archive: Path, destination: Path) -> None:
                 die("unsafe path in archive: " + name)
             source.extract(member, destination)
 
+            # Python's extract() does not apply Unix mode bits from the ZIP.
+            # Restore them so the updated kbe/run-kbe.sh/update.sh stay
+            # executable.
+            if not sys.platform.startswith("win"):
+                mode = (member.external_attr >> 16) & 0o777
+                if mode:
+                    try:
+                        target.chmod((mode | 0o700) if member.is_dir() else mode)
+                    except OSError:
+                        pass
+
 
 def find_new_root(extract_dir: Path) -> Path:
     def has_app(path: Path) -> bool:
@@ -251,6 +262,18 @@ def find_new_root(extract_dir: Path) -> Path:
 
     die("archive does not contain kbe/kbe.exe")
     raise AssertionError("unreachable")
+
+
+def ensure_executables(root: Path) -> None:
+    if sys.platform.startswith("win"):
+        return
+    for name in ("kbe", "run-kbe.sh", "update.sh"):
+        path = root / name
+        if path.is_file():
+            try:
+                path.chmod(path.stat().st_mode | 0o755)
+            except OSError:
+                pass
 
 
 def app_is_running(install_dir: Path) -> bool:
@@ -463,6 +486,7 @@ def main() -> int:
         extract_dir.mkdir()
         safe_extract(archive, extract_dir)
         new_root = find_new_root(extract_dir)
+        ensure_executables(new_root)
         new_info = read_build_info(new_root)
         print("Install directory: " + str(install_dir))
         print("New build: %s %s" %

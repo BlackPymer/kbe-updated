@@ -71,6 +71,9 @@ jobs:
               --revision r99 --yes --no-restart
           grep -q '"revision": "r99"' "$work/install/build-info.json"
           test -f "$work/install/tools/kbe_update.py"
+          test -x "$work/install/kbe"
+          test -x "$work/install/run-kbe.sh"
+          test -x "$work/install/update.sh"
           echo "Auto-updater OK"
 
       - name: Upload Linux artifact
