@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
 VERSION="0.5.0"
-REVISION="r10"
+REVISION="r11"
 NAME="KBE-Studio-${VERSION}-${REVISION}-linux-x86_64"
 DIST="$ROOT/dist/$NAME"
 QTPLUGINS="/usr/lib/x86_64-linux-gnu/qt5/plugins"
@@ -28,7 +28,9 @@ mkdir -p "$DIST/tools" "$DIST/docs"
 
 cp "$BUILD/bin/kbe" "$DIST/kbe"
 cp "$ROOT/tools/kbe_mcp.py" "$DIST/tools/kbe_mcp.py"
+cp "$ROOT/tools/kbe_update.py" "$DIST/tools/kbe_update.py"
 cp "$ROOT/docs/MCP.md" "$DIST/docs/MCP.md"
+cp "$ROOT/docs/UPDATE.md" "$DIST/docs/UPDATE.md"
 cp "$ROOT/docs/COLLABORATION.md" "$DIST/docs/COLLABORATION.md"
 cp "$BUILD/bin/plugins/scg.so" "$DIST/plugins/"
 if [ -f "$BUILD/bin/plugins/scs.so" ]; then
@@ -115,8 +117,30 @@ exec "$DIR/kbe" "$@"
 EOF
 chmod +x "$DIST/run-kbe.sh" "$DIST/kbe"
 
+COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+cat > "$DIST/build-info.json" <<EOF
+{
+  "product": "KBE Studio",
+  "version": "$VERSION",
+  "revision": "$REVISION",
+  "platform": "linux-x86_64",
+  "commit": "$COMMIT",
+  "repository": "BlackPymer/kbe-updated"
+}
+EOF
+
+cat > "$DIST/update.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+PY=python3
+command -v python3 >/dev/null 2>&1 || PY=python
+exec "$PY" "$DIR/tools/kbe_update.py" --install-dir "$DIR" "$@"
+EOF
+chmod +x "$DIST/update.sh"
+
 cat > "$DIST/README.txt" <<'EOF'
-KBE Studio 0.5.0 (build r10) — Linux x86_64
+KBE Studio 0.5.0 (build r11) — Linux x86_64
 ==========================================
 
 Платформа: Linux x86_64 (собрано на Ubuntu 24.04, glibc 2.39).
@@ -129,6 +153,11 @@ KBE Studio 0.5.0 (build r10) — Linux x86_64
 Почему не просто ./kbe:
   run-kbe.sh подставляет в LD_LIBRARY_PATH/QT_PLUGIN_PATH библиотеки и
   плагины Qt, которые лежат рядом в папках lib/ и qtplugins/.
+
+Автообновление:
+  ./update.sh --check   — проверить, есть ли новая сборка
+  ./update.sh --yes     — скачать и установить её (KBE должен быть закрыт)
+  Нужен Python 3.8+. Подробности: docs/UPDATE.md
 
 MCP для агентов:
   tools/kbe_mcp.py — stdio MCP-сервер, подключается к live-сессии как гость.

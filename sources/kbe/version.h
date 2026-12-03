@@ -57,7 +57,7 @@ protected:
 #define REVISION    0
 #define RC      ""
 #define CODENAME    "live"
-#define BUILD_REVISION "r10"
+#define BUILD_REVISION "r11"
 
 #define VERSION Version(MAJOR, MINOR, PATCH, RC, REVISION, CODENAME)
 #define VERSION_STR VERSION.toString()

@@ -1,0 +1,494 @@
+#!/usr/bin/env python3
+"""KBE Studio auto-updater.
+
+The portable Linux/Windows archives ship this script next to the application.
+It checks the rolling GitHub release, compares the build revision, downloads
+the matching portable ZIP (with its SHA256 checksum when published) and swaps
+the installation directory.
+
+No third-party Python packages are required.  Python 3.8+ is enough.
+
+Typical usage (from the unpacked KBE Studio folder):
+
+    ./update.sh --check          # only report whether a newer build exists
+    ./update.sh                  # ask, download and install the latest build
+    update.cmd --yes             # Windows: install without a prompt
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+REPOSITORY = "BlackPymer/kbe-updated"
+USER_AGENT = "KBE-Studio-Updater/1.0"
+UPDATE_AVAILABLE = 10
+PRODUCT_PREFIX = "KBE-Studio-"
+
+
+def eprint(*args: object) -> None:
+    print(*args, file=sys.stderr)
+
+
+def die(message: str, code: int = 1) -> "None":
+    eprint("error: " + message)
+    raise SystemExit(code)
+
+
+def platform_key() -> str:
+    machine = platform.machine().lower()
+    if machine in ("amd64", "x86_64", "x64"):
+        arch = "x86_64"
+    elif machine in ("arm64", "aarch64"):
+        arch = "arm64"
+    else:
+        arch = re.sub(r"[^a-z0-9]+", "-", machine) or "unknown"
+
+    if sys.platform.startswith("win"):
+        return "windows-" + arch
+    if sys.platform == "darwin":
+        return "macos-" + arch
+    return "linux-" + arch
+
+
+def version_tuple(value: str) -> tuple:
+    parts = [int(part) for part in re.findall(r"\d+", value or "")[:3]]
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
+def revision_number(value: str) -> int:
+    match = re.search(r"r(\d+)", value or "", re.IGNORECASE)
+    return int(match.group(1)) if match else -1
+
+
+def parse_asset_name(name: str) -> tuple:
+    """Return (version, revision, platform) from a release asset name."""
+    match = re.match(
+        r"^KBE-Studio-(\d+\.\d+\.\d+)-(r\d+)-(.+)\.zip$", name or "")
+    if not match:
+        return ("0.0.0", "r0", "")
+    return (match.group(1), match.group(2), match.group(3))
+
+
+def read_build_info(install_dir: Path) -> dict:
+    info = {}
+    info_path = install_dir / "build-info.json"
+    if info_path.is_file():
+        try:
+            info = json.loads(info_path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            eprint("warning: cannot read build-info.json: " + str(exc))
+
+    version = str(info.get("version") or "")
+    revision = str(info.get("revision") or "")
+    if not version or not revision:
+        match = re.match(
+            r"^KBE-Studio-(\d+\.\d+\.\d+)-(r\d+)-(.+)$", install_dir.name)
+        if match:
+            version = version or match.group(1)
+            revision = revision or match.group(2)
+
+    return {
+        "version": version or "0.0.0",
+        "revision": revision or "r0",
+        "platform": str(info.get("platform") or platform_key()),
+        "commit": str(info.get("commit") or "unknown"),
+        "repository": str(info.get("repository") or REPOSITORY),
+    }
+
+
+def http_open(url: str, token: str | None = None):
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/vnd.github+json",
+    }
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    return urllib.request.urlopen(
+        urllib.request.Request(url, headers=headers), timeout=60)
+
+
+def fetch_release(repository: str, token: str | None) -> dict:
+    # Prefer the rolling "latest" tag.  A versioned release can also be marked
+    # as GitHub's latest, but the updater must always follow the rolling build.
+    urls = [
+        "https://api.github.com/repos/%s/releases/tags/latest" % repository,
+        "https://api.github.com/repos/%s/releases/latest" % repository,
+    ]
+    last_error = None
+    for url in urls:
+        try:
+            with http_open(url, token) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                last_error = exc
+                continue
+            if exc.code == 403:
+                die("GitHub API rate limit exceeded (or access denied). "
+                    "Set GITHUB_TOKEN and try again.")
+            die("cannot query GitHub release: HTTP %s" % exc.code)
+        except urllib.error.URLError as exc:
+            die("cannot reach GitHub: " + str(exc.reason))
+        except ValueError as exc:
+            die("invalid GitHub response: " + str(exc))
+    die("cannot find the latest KBE Studio release: HTTP %s" %
+        getattr(last_error, "code", "?"))
+    raise AssertionError("unreachable")
+
+
+def select_asset(assets: list, target_platform: str) -> dict | None:
+    candidates = []
+    for asset in assets:
+        name = str(asset.get("name") or "")
+        if not name.startswith(PRODUCT_PREFIX):
+            continue
+        if not name.endswith("-" + target_platform + ".zip"):
+            continue
+        version, revision, _ = parse_asset_name(name)
+        candidates.append(((version_tuple(version), revision_number(revision)),
+                           asset))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[-1][1]
+
+
+def checksum_asset(assets: list, asset: dict) -> dict | None:
+    wanted = str(asset.get("name") or "") + ".sha256"
+    for candidate in assets:
+        if candidate.get("name") == wanted:
+            return candidate
+    return None
+
+
+def download(url: str, destination: Path, token: str | None,
+             label: str) -> int:
+    try:
+        with http_open(url, token) as response, open(destination, "wb") as out:
+            total = int(response.headers.get("Content-Length") or 0)
+            done = 0
+            while True:
+                chunk = response.read(256 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                done += len(chunk)
+                if total and sys.stderr.isatty():
+                    percent = min(100, done * 100 // total)
+                    print("\r%s %3d%%" % (label, percent),
+                          end="", file=sys.stderr, flush=True)
+            if total and sys.stderr.isatty():
+                print(file=sys.stderr)
+            return done
+    except urllib.error.HTTPError as exc:
+        die("download failed for %s: HTTP %s" % (label, exc.code))
+    except urllib.error.URLError as exc:
+        die("download failed for %s: %s" % (label, exc.reason))
+    raise AssertionError("unreachable")
+
+
+def verify_sha256(zip_path: Path, checksum_path: Path) -> None:
+    text = checksum_path.read_text(encoding="utf-8", errors="replace")
+    match = re.search(r"\b([0-9a-fA-F]{64})\b", text)
+    if not match:
+        die("invalid SHA256 file: " + checksum_path.name)
+
+    expected = match.group(1).lower()
+    digest = hashlib.sha256()
+    with open(zip_path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+
+    actual = digest.hexdigest().lower()
+    if actual != expected:
+        die("SHA256 mismatch: expected %s, got %s" % (expected, actual))
+    print("SHA256 OK: " + actual)
+
+
+def safe_extract(archive: Path, destination: Path) -> None:
+    destination = destination.resolve()
+    with zipfile.ZipFile(archive) as source:
+        for member in source.infolist():
+            name = member.filename
+            if name.startswith(("/", "\\")) or ".." in Path(name).parts:
+                die("unsafe path in archive: " + name)
+            target = (destination / name).resolve()
+            if os.path.commonpath([str(destination), str(target)]) != str(destination):
+                die("unsafe path in archive: " + name)
+            source.extract(member, destination)
+
+
+def find_new_root(extract_dir: Path) -> Path:
+    def has_app(path: Path) -> bool:
+        return (path / "kbe.exe").is_file() or (path / "kbe").is_file()
+
+    if has_app(extract_dir):
+        return extract_dir
+
+    children = [item for item in extract_dir.iterdir() if item.is_dir()]
+    prefixed = [item for item in children
+                if item.name.startswith(PRODUCT_PREFIX) and has_app(item)]
+    if len(prefixed) == 1:
+        return prefixed[0]
+    if len(children) == 1 and has_app(children[0]):
+        return children[0]
+
+    die("archive does not contain kbe/kbe.exe")
+    raise AssertionError("unreachable")
+
+
+def app_is_running(install_dir: Path) -> bool:
+    """Best-effort check that prevents replacing a running Windows build."""
+    if sys.platform.startswith("win"):
+        try:
+            result = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq kbe.exe",
+                 "/FO", "CSV", "/NH"],
+                capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return "kbe.exe" in (result.stdout or "").lower()
+
+    executable = (install_dir / "kbe").resolve()
+    proc = Path("/proc")
+    if proc.is_dir():
+        for entry in proc.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                if (entry / "exe").resolve() == executable:
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def install_tree(new_root: Path, install_dir: Path, keep_backup: bool) -> None:
+    install_dir = install_dir.resolve()
+    parent = install_dir.parent
+    backup = parent / (install_dir.name + ".backup-" +
+                       time.strftime("%Y%m%d-%H%M%S"))
+    old_cwd = Path.cwd()
+
+    try:
+        os.chdir(tempfile.gettempdir())
+    except OSError:
+        pass
+
+    try:
+        try:
+            install_dir.rename(backup)
+        except OSError as exc:
+            die("cannot move the current installation (%s). "
+                "Close KBE and run the updater again." % exc)
+
+        try:
+            shutil.move(str(new_root), str(install_dir))
+        except Exception:
+            if install_dir.exists():
+                shutil.rmtree(install_dir, ignore_errors=True)
+            try:
+                backup.rename(install_dir)
+            except OSError:
+                eprint("warning: could not restore the previous build; "
+                       "it is still at " + str(backup))
+            raise
+    finally:
+        try:
+            os.chdir(old_cwd)
+        except OSError:
+            pass
+
+    if keep_backup:
+        print("Previous build kept at " + str(backup))
+    else:
+        shutil.rmtree(backup, ignore_errors=True)
+
+
+def relaunch(install_dir: Path) -> None:
+    if sys.platform.startswith("win"):
+        executable = install_dir / "kbe.exe"
+        if executable.is_file():
+            flags = (getattr(subprocess, "DETACHED_PROCESS", 0)
+                     | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            subprocess.Popen([str(executable)], cwd=str(install_dir),
+                             creationflags=flags, close_fds=True)
+        return
+
+    runner = install_dir / "run-kbe.sh"
+    executable = runner if runner.is_file() else install_dir / "kbe"
+    if executable.is_file():
+        subprocess.Popen([str(executable)], cwd=str(install_dir),
+                         start_new_session=True, close_fds=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Check for and install the latest KBE Studio build.")
+    parser.add_argument("--check", action="store_true",
+                        help="only report whether an update is available")
+    parser.add_argument("--yes", "-y", action="store_true",
+                        help="install without asking for confirmation")
+    parser.add_argument("--force", action="store_true",
+                        help="reinstall even when the revision is current")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="download and extract, but do not install")
+    parser.add_argument("--keep-backup", action="store_true",
+                        help="keep the previous installation directory")
+    parser.add_argument("--no-restart", action="store_true",
+                        help="do not start KBE after updating")
+    parser.add_argument("--require-checksum", action="store_true",
+                        help="refuse to install when no SHA256 is published")
+    parser.add_argument("--repo", default="",
+                        help="GitHub repository (default: build-info.json)")
+    parser.add_argument("--install-dir", default="",
+                        help="installation directory (default: script's parent)")
+    parser.add_argument("--platform", default="",
+                        help="override the release platform suffix")
+    parser.add_argument("--from-zip", default="",
+                        help="install a local ZIP instead of downloading")
+    parser.add_argument("--revision", default="",
+                        help="revision for --from-zip, e.g. r11")
+    args = parser.parse_args()
+
+    script_dir = Path(__file__).resolve().parent
+    install_dir = Path(args.install_dir).expanduser() if args.install_dir \
+        else script_dir.parent
+    install_dir = install_dir.resolve()
+    if not install_dir.is_dir():
+        die("installation directory does not exist: " + str(install_dir))
+    if not (install_dir / "kbe").is_file() \
+            and not (install_dir / "kbe.exe").is_file():
+        die("not a KBE Studio installation (no kbe/kbe.exe in %s); "
+            "pass --install-dir explicitly" % install_dir)
+
+    info = read_build_info(install_dir)
+    target_platform = args.platform or info["platform"] or platform_key()
+    repository = args.repo or info["repository"] or REPOSITORY
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    current_version = version_tuple(info["version"])
+    current_revision = revision_number(info["revision"])
+
+    print("KBE Studio %s %s (%s)" %
+          (info["version"], info["revision"], target_platform))
+    print("Commit: " + info["commit"])
+
+    temp_dir = Path(tempfile.mkdtemp(prefix="kbe-update-"))
+    try:
+        if args.from_zip:
+            archive = Path(args.from_zip).expanduser().resolve()
+            if not archive.is_file():
+                die("local ZIP does not exist: " + str(archive))
+
+            revision_text = args.revision
+            version_text = current_version
+            if not revision_text:
+                parsed_version, parsed_revision, _ = parse_asset_name(archive.name)
+                revision_text = parsed_revision
+                version_text = version_tuple(parsed_version)
+            new_version = version_tuple(str(version_text))
+            new_revision = revision_number(revision_text)
+            if new_revision < 0:
+                die("cannot determine revision; pass --revision rNN")
+            asset = None
+            assets = []
+        else:
+            release = fetch_release(repository, token)
+            assets = list(release.get("assets") or [])
+            asset = select_asset(assets, target_platform)
+            if not asset:
+                die("release %s has no build for %s" %
+                    (release.get("tag_name", "?"), target_platform))
+
+            parsed_version, revision_text, _ = parse_asset_name(asset["name"])
+            new_version = version_tuple(parsed_version)
+            new_revision = revision_number(revision_text)
+            if not args.force and (new_version, new_revision) \
+                    <= (current_version, current_revision):
+                print("Already up to date.")
+                return 0
+
+            print("Available: %s %s" % (parsed_version, revision_text))
+            if args.check:
+                print("Update available: " + asset["name"])
+                return UPDATE_AVAILABLE
+
+            if not args.yes:
+                if not sys.stdin.isatty():
+                    die("confirmation required; pass --yes")
+                answer = input("Install %s? [y/N] " % asset["name"]).strip().lower()
+                if answer not in ("y", "yes", "д", "да"):
+                    print("Cancelled.")
+                    return 0
+
+            archive = temp_dir / asset["name"]
+            print("Downloading " + asset["browser_download_url"])
+            size = download(asset["browser_download_url"], archive, token,
+                            asset["name"])
+            expected_size = int(asset.get("size") or 0)
+            if expected_size and size != expected_size:
+                die("size mismatch: expected %d bytes, got %d" %
+                    (expected_size, size))
+
+            checksum = checksum_asset(assets, asset)
+            if checksum:
+                checksum_path = temp_dir / checksum["name"]
+                download(checksum["browser_download_url"], checksum_path,
+                         token, checksum["name"])
+                verify_sha256(archive, checksum_path)
+            elif args.require_checksum:
+                die("release has no SHA256 checksum")
+            else:
+                eprint("warning: release has no SHA256 checksum; "
+                       "only the published size was verified")
+
+        print("Extracting " + archive.name)
+        extract_dir = temp_dir / "extract"
+        extract_dir.mkdir()
+        safe_extract(archive, extract_dir)
+        new_root = find_new_root(extract_dir)
+        new_info = read_build_info(new_root)
+        print("Install directory: " + str(install_dir))
+        print("New build: %s %s" %
+              (new_info["version"], new_info["revision"]))
+
+        if args.dry_run:
+            print("Dry run: archive is valid; nothing was replaced.")
+            return 0
+
+        if app_is_running(install_dir):
+            die("KBE is running. Close it and run the updater again.")
+
+        install_tree(new_root, install_dir, args.keep_backup)
+        print("Updated to %s %s." %
+              (new_info["version"], new_info["revision"]))
+
+        if not args.no_restart:
+            relaunch(install_dir)
+        return 0
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        eprint("cancelled")
+        raise SystemExit(130)

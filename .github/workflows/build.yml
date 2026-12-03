@@ -50,11 +50,36 @@ jobs:
       - name: Package portable Linux build
         run: ./scripts/package_linux.sh
 
+      - name: Test auto-updater
+        run: |
+          set -euo pipefail
+          pkg="$(ls -d dist/KBE-Studio-*-linux-x86_64)"
+          work="$(mktemp -d)"
+          cp -a "$pkg" "$work/install"
+          cp -a "$pkg" "$work/newroot"
+          python3 - "$work/newroot/build-info.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          path = Path(sys.argv[1])
+          data = json.loads(path.read_text(encoding="utf-8"))
+          data["revision"] = "r99"
+          path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          PY
+          (cd "$work" && zip -qr update.zip newroot)
+          "$work/install/update.sh" --from-zip "$work/update.zip" \
+              --revision r99 --yes --no-restart
+          grep -q '"revision": "r99"' "$work/install/build-info.json"
+          test -f "$work/install/tools/kbe_update.py"
+          echo "Auto-updater OK"
+
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
           name: KBE-Studio-linux-x86_64
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.sha256
           if-no-files-found: error
 
   windows:
@@ -112,7 +137,7 @@ jobs:
           set -euo pipefail
           VERSION="0.5.0"
           REVISION="$(sed -n 's/.*BUILD_REVISION "\([^"]*\)".*/\1/p' sources/kbe/version.h)"
-          [ -n "$REVISION" ] || REVISION="r10"
+          [ -n "$REVISION" ] || REVISION="r11"
           NAME="KBE-Studio-${VERSION}-${REVISION}-windows-x86_64"
           DIST="dist/$NAME"
 
@@ -125,7 +150,9 @@ jobs:
           [ -f build/bin/plugins/scgplugin.json ] && \
               cp build/bin/plugins/scgplugin.json "$DIST/plugins/" || true
           cp tools/kbe_mcp.py "$DIST/tools/"
+          cp tools/kbe_update.py "$DIST/tools/"
           cp docs/MCP.md "$DIST/docs/"
+          cp docs/UPDATE.md "$DIST/docs/"
           cp docs/COLLABORATION.md "$DIST/docs/"
           cp -r example/ru/space/. "$DIST/example/ru/space/"
 
@@ -174,6 +201,51 @@ jobs:
 
           printf '[Paths]\nPlugins=.\n' > "$DIST/qt.conf"
 
+          COMMIT="${GITHUB_SHA:-unknown}"
+          cat > "$DIST/build-info.json" <<EOF
+          {
+            "product": "KBE Studio",
+            "version": "${VERSION}",
+            "revision": "${REVISION}",
+            "platform": "windows-x86_64",
+            "commit": "${COMMIT}",
+            "repository": "BlackPymer/kbe-updated"
+          }
+          EOF
+
+          cat > "$DIST/update.cmd" <<'EOF'
+          @echo off
+          setlocal
+          set "DIR=%~dp0"
+          if "%DIR:~-1%"=="\" set "DIR=%DIR:~0,-1%"
+          cd /d "%TEMP%"
+          set "PY="
+          where py >nul 2>nul
+          if not errorlevel 1 set "PY=py -3"
+          if not defined PY (
+            where python >nul 2>nul
+            if not errorlevel 1 set "PY=python"
+          )
+          if not defined PY (
+            echo Python 3 is required for the updater.
+            echo Download the latest build manually:
+            echo   https://github.com/BlackPymer/kbe-updated/releases/latest
+            pause
+            exit /b 1
+          )
+          set "RUNNER=%TEMP%\kbe_update_%RANDOM%%RANDOM%.py"
+          copy /y "%DIR%\tools\kbe_update.py" "%RUNNER%" >nul
+          if errorlevel 1 (
+            echo Cannot copy the updater to "%TEMP%".
+            exit /b 1
+          )
+          %PY% "%RUNNER%" --install-dir "%DIR%" %*
+          set "RC=%ERRORLEVEL%"
+          del /q "%RUNNER%" >nul 2>nul
+          exit /b %RC%
+          EOF
+          sed -i 's/$/\r/' "$DIST/update.cmd"
+
           cat > "$DIST/README-Windows.txt" <<'EOF'
           KBE Studio 0.5.0 — Windows x86_64
           =================================
@@ -191,12 +263,18 @@ jobs:
             4. Для интернета используйте Tailscale/VPN или проброс TCP 47654.
                Сторонние облачные серверы не используются.
 
+          Автообновление:
+            update.cmd --check   — проверить, есть ли новая сборка
+            update.cmd --yes     — скачать и установить её (KBE должен быть закрыт)
+            Нужен Python 3.8+. Подробности: docs/UPDATE.md
+
           MCP для агентов: tools/kbe_mcp.py, документация в docs/MCP.md.
           EOF
 
           cd dist
-          rm -f "$NAME.zip"
+          rm -f "$NAME.zip" "$NAME.zip.sha256"
           7z a -tzip "$NAME.zip" "$NAME" >/dev/null
+          sha256sum "$NAME.zip" > "$NAME.zip.sha256"
 
       - name: Smoke test packaged build
         shell: msys2 {0}
@@ -248,11 +326,55 @@ jobs:
           $p.CloseMainWindow() | Out-Null
           if (-not $p.WaitForExit(5000)) { $p.Kill() }
 
+      - name: Test Windows auto-updater
+        shell: pwsh
+        run: |
+          Get-Process kbe -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Milliseconds 500
+          $pkg = Get-ChildItem dist -Directory -Filter 'KBE-Studio-*-windows-x86_64' |
+                 Select-Object -First 1
+          if (-not $pkg) { throw "Windows package not found" }
+
+          $work = Join-Path $env:RUNNER_TEMP ("kbe-upd-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $work | Out-Null
+          Copy-Item $pkg.FullName (Join-Path $work 'install') -Recurse
+          Copy-Item $pkg.FullName (Join-Path $work 'newroot') -Recurse
+
+          $infoPath = Join-Path $work 'newroot\build-info.json'
+          $info = Get-Content $infoPath -Raw | ConvertFrom-Json
+          $info.revision = 'r99'
+          [System.IO.File]::WriteAllText(
+              $infoPath,
+              ($info | ConvertTo-Json),
+              (New-Object System.Text.UTF8Encoding($false)))
+
+          Compress-Archive -Path (Join-Path $work 'newroot') `
+              -DestinationPath (Join-Path $work 'update.zip') -Force
+
+          & (Join-Path $work 'install\update.cmd') `
+              --from-zip (Join-Path $work 'update.zip') `
+              --revision r99 --yes --no-restart
+          if ($LASTEXITCODE -ne 0) {
+              throw "updater failed with exit code $LASTEXITCODE"
+          }
+
+          $installed = Get-Content (Join-Path $work 'install\build-info.json') `
+              -Raw | ConvertFrom-Json
+          if ($installed.revision -ne 'r99') {
+              throw "installed revision is $($installed.revision), expected r99"
+          }
+          if (-not (Test-Path (Join-Path $work 'install\tools\kbe_update.py'))) {
+              throw "updated tools/kbe_update.py is missing"
+          }
+          "Windows auto-updater OK"
+
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
           name: KBE-Studio-windows-x86_64
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.sha256
           if-no-files-found: error
 
   release:
@@ -276,7 +398,7 @@ jobs:
 
       # Keep the rolling "latest" release free of obsolete builds: delete
       # assets whose names are not part of this run (for example r7 after
-      # the revision moved to r10).
+      # the revision moved to r11).
       - name: Prune stale assets from the rolling release
         if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
         env:
@@ -287,7 +409,7 @@ jobs:
           if ! gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             exit 0
           fi
-          keep=" $(cd release-assets && ls *.zip) "
+          keep=" $(cd release-assets && ls *.zip *.sha256) "
           while IFS= read -r name; do
             [ -n "$name" ] || continue
             case "$keep" in
@@ -311,10 +433,14 @@ jobs:
 
             - Linux x86_64: Ubuntu 24.04+, glibc 2.39, X11/Wayland — run `./run-kbe.sh`
             - Windows x86_64: MinGW build — run `kbe.exe`
+            - Auto-update: `./update.sh` / `update.cmd` (Python 3.8+)
+            - SHA256 checksums are published next to each archive
             - Live collaboration works between Linux and Windows hosts/guests
             - MCP bridge included in both archives where shipped
             - Commit: ${{ github.sha }}
-          files: release-assets/*.zip
+          files: |
+            release-assets/*.zip
+            release-assets/*.sha256
           fail_on_unmatched_files: true
           make_latest: true
         env:

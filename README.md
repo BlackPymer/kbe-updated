@@ -131,7 +131,7 @@ cmake --build build --parallel
 ./scripts/package_linux.sh
 ```
 
-Creates `dist/KBE-Studio-0.5.0-r10-linux-x86_64.zip` with the application, Qt
+Creates `dist/KBE-Studio-0.5.0-r11-linux-x86_64.zip` with the application, Qt
 libraries/plugins and a `run-kbe.sh` launcher. Recipient platform: **Linux
 x86_64, Ubuntu 24.04+** (the binary is built against glibc 2.39). They only
 need to unzip and run:
@@ -144,10 +144,22 @@ chmod +x run-kbe.sh
 ### Portable Windows package
 
 The Windows CI job produces
-`dist/KBE-Studio-0.5.0-r10-windows-x86_64.zip` (MSYS2 UCRT64, Qt 5.15). Unzip
+`dist/KBE-Studio-0.5.0-r11-windows-x86_64.zip` (MSYS2 UCRT64, Qt 5.15). Unzip
 and run `kbe.exe`; the archive bundles Qt, the platform/image plugins and the
 MinGW runtime, so no separate Qt or MSYS2 installation is needed. The SCS
 plugin is not included in the Windows build.
+
+### Auto-update
+
+Both archives ship `tools/kbe_update.py` and a launcher:
+
+- Linux: `./update.sh --check` / `./update.sh --yes`
+- Windows: `update.cmd --check` / `update.cmd --yes`
+
+The updater compares the local build revision with the rolling `latest`
+release, downloads the matching platform ZIP, verifies the published SHA256
+when available and swaps the installation folder. KBE must be closed before
+the swap. Python 3.8+ is required; see `docs/UPDATE.md`.
 
 ### CI and releases
 

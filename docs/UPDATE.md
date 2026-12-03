@@ -1,0 +1,78 @@
+# KBE Studio auto-update
+
+The portable archives include `tools/kbe_update.py` and a small launcher:
+
+| Platform | Launcher |
+| --- | --- |
+| Linux | `./update.sh` |
+| Windows | `update.cmd` |
+
+Both launchers pass their arguments to the Python script. The script checks
+the rolling GitHub release, compares revisions (for example `r10` → `r11`),
+downloads the matching ZIP and replaces the installation directory. There is
+no third-party update server: only GitHub releases are used.
+
+## Requirements
+
+- Python 3.8 or newer (`python3` on Linux, `py -3` or `python` on Windows).
+- Network access to `github.com` and `api.github.com`.
+- KBE must be closed before installing an update.
+
+If Python is not installed, download the archive manually from
+<https://github.com/BlackPymer/kbe-updated/releases/latest> and unpack it over
+(or next to) the old folder.
+
+## Usage
+
+```bash
+# only check, do not download (exit code 10 means an update is available)
+./update.sh --check
+
+# ask for confirmation, then install and restart KBE
+./update.sh
+
+# install without a prompt
+./update.sh --yes
+```
+
+On Windows use `update.cmd` with the same options:
+
+```bat
+update.cmd --check
+update.cmd --yes
+```
+
+## What is verified
+
+- The asset name and platform (`linux-x86_64` / `windows-x86_64`).
+- The ZIP size reported by the GitHub API.
+- The published SHA256 checksum (`<archive>.zip.sha256`), when the release
+  contains one. Use `--require-checksum` to make a missing checksum fatal.
+- Archive paths are checked to prevent extracting files outside the target
+  directory.
+
+## Useful options
+
+| Option | Meaning |
+| --- | --- |
+| `--check` | report only; exit code `10` means an update is available |
+| `--yes`, `-y` | no confirmation prompt |
+| `--force` | reinstall even if the revision is current |
+| `--dry-run` | download and validate the archive, but do not replace files |
+| `--keep-backup` | keep the previous folder as `<name>.backup-<timestamp>` |
+| `--no-restart` | do not start KBE after updating |
+| `--require-checksum` | fail if the release has no SHA256 asset |
+| `--repo OWNER/REPO` | use another repository |
+| `--install-dir PATH` | update another unpacked copy |
+| `--from-zip FILE.zip --revision rNN` | install a local archive (offline/testing) |
+
+## Rollback
+
+By default the previous installation directory is removed after a successful
+swap. Run the updater with `--keep-backup` to keep it; if the new build fails
+to start, rename the `.backup-*` folder back to the original name.
+
+User documents and settings are not stored inside the portable folder:
+settings live in `QSettings` (registry on Windows, `~/.config` on Linux), and
+`.gwf`/`.scs` files are wherever you saved them. An update therefore does not
+touch them.
