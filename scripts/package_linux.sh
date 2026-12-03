@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
 VERSION="0.5.0"
-REVISION="r6"
+REVISION="r7"
 NAME="KBE-Studio-${VERSION}-${REVISION}-linux-x86_64"
 DIST="$ROOT/dist/$NAME"
 QTPLUGINS="/usr/lib/x86_64-linux-gnu/qt5/plugins"
@@ -114,7 +114,7 @@ EOF
 chmod +x "$DIST/run-kbe.sh" "$DIST/kbe"
 
 cat > "$DIST/README.txt" <<'EOF'
-KBE Studio 0.5.0 (build r6) — Linux x86_64
+KBE Studio 0.5.0 (build r7) — Linux x86_64
 ==========================================
 
 Платформа: Linux x86_64 (собрано на Ubuntu 24.04, glibc 2.39).

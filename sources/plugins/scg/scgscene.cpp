@@ -814,6 +814,8 @@ void SCgScene::setDrawGrid(bool draw, QColor color, int xStep, int yStep)
     mIsGridDrawn = draw;
     mGridColor = color;
     update();
+    if (!views().isEmpty() && views().first())
+        views().first()->viewport()->update();
 }
 
 void SCgScene::drawBackground(QPainter* painter, const QRectF& rect)
@@ -845,35 +847,43 @@ void SCgScene::drawBackground(QPainter* painter, const QRectF& rect)
 
     const qreal left = int(rect.left()) - (int(rect.left()) % int(qMax<qreal>(1.0, stepX)));
     const qreal top = int(rect.top()) - (int(rect.top()) % int(qMax<qreal>(1.0, stepY)));
+    const int firstColumn = int(qRound(left / stepX));
+    const int firstRow = int(qRound(top / stepY));
 
-    QVector<QPointF> minorPoints;
-    QVector<QPointF> majorPoints;
-    minorPoints.reserve(int(columns * rows));
-    majorPoints.reserve(int(columns * rows / 25) + 1);
+    QVector<QLineF> minorLines;
+    QVector<QLineF> majorLines;
+    minorLines.reserve(int(columns + rows));
+    majorLines.reserve(int((columns + rows) / 5) + 2);
 
-    for (qreal x = left; x < rect.right(); x += stepX)
+    for (int col = 0; col < int(columns) + 1; ++col)
     {
-        for (qreal y = top; y < rect.bottom(); y += stepY)
-        {
-            // A slightly stronger dot every 5 cells gives a sense of scale.
-            const bool major = qAbs(qRound(x / stepX)) % 5 == 0
-                    && qAbs(qRound(y / stepY)) % 5 == 0;
-            if (major)
-                majorPoints.append(QPointF(x, y));
-            else
-                minorPoints.append(QPointF(x, y));
-        }
+        const qreal x = left + col * stepX;
+        QLineF line(x, rect.top(), x, rect.bottom());
+        if (qAbs(firstColumn + col) % 5 == 0)
+            majorLines.append(line);
+        else
+            minorLines.append(line);
+    }
+
+    for (int row = 0; row < int(rows) + 1; ++row)
+    {
+        const qreal y = top + row * stepY;
+        QLineF line(rect.left(), y, rect.right(), y);
+        if (qAbs(firstRow + row) % 5 == 0)
+            majorLines.append(line);
+        else
+            minorLines.append(line);
     }
 
     painter->save();
     QColor minor = mGridColor;
-    minor.setAlpha(165);
-    painter->setPen(QPen(minor, 1.25 / scale));
-    painter->drawPoints(minorPoints.constData(), minorPoints.size());
+    minor.setAlpha(90);
+    painter->setPen(QPen(minor, 1.0 / scale));
+    painter->drawLines(minorLines);
     QColor major = mGridColor;
-    major.setAlpha(220);
-    painter->setPen(QPen(major, 2.0 / scale));
-    painter->drawPoints(majorPoints.constData(), majorPoints.size());
+    major.setAlpha(150);
+    painter->setPen(QPen(major, 1.35 / scale));
+    painter->drawLines(majorLines);
     painter->restore();
 }
 

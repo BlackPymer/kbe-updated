@@ -341,6 +341,8 @@ void MainWindow::createModernMenus()
         for (QWidget *widget : mTabWidget->subWindowList())
             if (EditorInterface *editor = mWidget2EditorInterface.value(widget))
                 editor->setGridVisible(visible);
+        statusBar()->showMessage(visible ? tr("Canvas grid enabled")
+                                         : tr("Canvas grid disabled"), 2500);
     });
 
     viewMenu->addSeparator();

@@ -129,7 +129,7 @@ cmake --build build --parallel
 ./scripts/package_linux.sh
 ```
 
-Creates `dist/KBE-Studio-0.5.0-r4-linux-x86_64.zip` with the application, Qt
+Creates `dist/KBE-Studio-0.5.0-r7-linux-x86_64.zip` with the application, Qt
 libraries/plugins and a `run-kbe.sh` launcher. Recipient platform: **Linux
 x86_64, Ubuntu 24.04+** (the binary is built against glibc 2.39). They only
 need to unzip and run:

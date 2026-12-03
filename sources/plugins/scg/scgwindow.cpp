@@ -487,10 +487,9 @@ void SCgWindow::applyTheme()
 
     const QPalette palette = qApp->palette();
     const QColor background = palette.color(QPalette::Base);
-    QColor grid = palette.color(QPalette::Midlight);
-    grid.setAlpha(170);
-
     const bool dark = palette.color(QPalette::Window).lightness() < 128;
+    QColor grid = dark ? QColor(66, 85, 112) : QColor(180, 193, 210);
+    grid.setAlpha(255);
     const QColor normalColor = dark ? QColor(225, 232, 245) : QColor(0, 0, 0);
     const QColor selectedColor = dark ? QColor(110, 230, 140) : QColor(0, 193, 43);
     const QColor highlightColor = dark ? QColor(255, 180, 90) : QColor(255, 124, 0);
