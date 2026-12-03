@@ -676,7 +676,7 @@ void SCgWindow::onExportImage()
 {
 
     QFileDialog::Options options;
-    options |= QFileDialog::DontUseNativeDialog;
+    
     QMap<QString, QString> filtersMap;
 
     SCgExportImage exportImage;

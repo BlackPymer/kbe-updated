@@ -503,11 +503,9 @@ void SCgAlphabet::paintStruct(QPainter *painter, const QColor &color,
 
     case StructType_Group:
     {
-        // Class/group: the familiar "#" grid inside the circle.
-        const qreal w = boundRect.width();
-        const qreal h = boundRect.height();
-        const QRectF r = boundRect.adjusted(w * 0.28, h * 0.28,
-                                            -w * 0.28, -h * 0.28);
+        // Class/group: a full-bleed 3x3 grid, clipped by the circle.  It
+        // touches the outline like the original OSTIS node glyph.
+        const QRectF r = boundRect;
         const qreal x1 = r.left() + r.width() / 3.0;
         const qreal x2 = r.left() + r.width() * 2.0 / 3.0;
         const qreal y1 = r.top() + r.height() / 3.0;
@@ -523,8 +521,7 @@ void SCgAlphabet::paintStruct(QPainter *painter, const QColor &color,
     {
         const qreal w = boundRect.width();
         const qreal h = boundRect.height();
-        const QRectF r = boundRect.adjusted(w * 0.24, h * 0.24,
-                                            -w * 0.24, -h * 0.24);
+        const QRectF r = boundRect;
         const qreal x1 = r.left() + r.width() / 3.0;
         const qreal x2 = r.left() + r.width() * 2.0 / 3.0;
         const qreal y1 = r.top() + r.height() / 3.0;

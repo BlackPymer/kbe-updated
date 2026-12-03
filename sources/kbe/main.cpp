@@ -36,6 +36,14 @@ int main(int argc, char *argv[])
     QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps, true);
 #endif
 
+    // Ask Qt to use the desktop's native file chooser instead of its built-in
+    // one.  The GTK platform theme is the standard implementation on GNOME;
+    // other desktops keep their own QT_QPA_PLATFORMTHEME if already set.
+#ifdef Q_OS_LINUX
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORMTHEME"))
+        qputenv("QT_QPA_PLATFORMTHEME", "gtk3");
+#endif
+
     QApplication a(argc, argv);
 
     a.setOrganizationName("OSTIS");

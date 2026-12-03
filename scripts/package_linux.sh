@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
 VERSION="0.5.0"
-REVISION="r7"
+REVISION="r8"
 NAME="KBE-Studio-${VERSION}-${REVISION}-linux-x86_64"
 DIST="$ROOT/dist/$NAME"
 QTPLUGINS="/usr/lib/x86_64-linux-gnu/qt5/plugins"
@@ -20,6 +20,7 @@ rm -rf "$DIST"
 mkdir -p "$DIST/plugins" "$DIST/lib" "$DIST/qtplugins"
 mkdir -p "$DIST/qtplugins/platforms" "$DIST/qtplugins/imageformats"
 mkdir -p "$DIST/qtplugins/iconengines" "$DIST/qtplugins/platforminputcontexts"
+mkdir -p "$DIST/qtplugins/platformthemes"
 mkdir -p "$DIST/qtplugins/wayland-shell-integration"
 mkdir -p "$DIST/qtplugins/wayland-graphics-integration-client"
 mkdir -p "$DIST/example/ru/space"
@@ -48,6 +49,7 @@ for p in libqjpeg.so libqgif.so libqico.so libqsvg.so libqtiff.so libqwebp.so; d
     copy_qt_plugin "$QTPLUGINS/imageformats/$p" "$DIST/qtplugins/imageformats/$p"
 done
 copy_qt_plugin "$QTPLUGINS/iconengines/libqsvgicon.so" "$DIST/qtplugins/iconengines/libqsvgicon.so"
+copy_qt_plugin "$QTPLUGINS/platformthemes/libqgtk3.so" "$DIST/qtplugins/platformthemes/libqgtk3.so"
 copy_qt_plugin "$QTPLUGINS/platforminputcontexts/libcomposeplatforminputcontextplugin.so" \
     "$DIST/qtplugins/platforminputcontexts/libcomposeplatforminputcontextplugin.so"
 
@@ -114,7 +116,7 @@ EOF
 chmod +x "$DIST/run-kbe.sh" "$DIST/kbe"
 
 cat > "$DIST/README.txt" <<'EOF'
-KBE Studio 0.5.0 (build r7) — Linux x86_64
+KBE Studio 0.5.0 (build r8) — Linux x86_64
 ==========================================
 
 Платформа: Linux x86_64 (собрано на Ubuntu 24.04, glibc 2.39).

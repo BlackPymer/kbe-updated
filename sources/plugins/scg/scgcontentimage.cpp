@@ -98,9 +98,7 @@ void SCgContentImageDialog::chooseImage(const QString &title, QImage *image,
                     "X11 Pixmap(*.xpm)\n"
                     "Scalable Vector Graphics(*.svg)\n"
                     "All Files(*.*)");
-    QString fileName = QFileDialog::getOpenFileName(this, title, "",
-                                                    filters, new QString(),
-                                                    QFileDialog::DontUseNativeDialog);
+    QString fileName = QFileDialog::getOpenFileName(this, title, "", filters);
     if (!fileName.isEmpty()){
         loadImage(fileName, image, button);        
         mPath = fileName;

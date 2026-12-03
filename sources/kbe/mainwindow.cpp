@@ -730,7 +730,7 @@ void MainWindow::onFileOpen(QString fileName)
     if (fileName.isNull())
     {
         QFileDialog::Options options;
-        options |= QFileDialog::DontUseNativeDialog;
+        
         QString selectedFilter;
         QFileDialog dlg;
 
@@ -853,7 +853,7 @@ void MainWindow::onFileSaveAs(QWidget* window)
 
     QString formatsStr = PluginManager::instance()->saveFilters(childWindow->supportedFormatsExt());
     QFileDialog::Options options;
-    options |= QFileDialog::DontUseNativeDialog ;
+    
 
 
     QString selectedFilter;
@@ -908,7 +908,7 @@ void MainWindow::onFileExportToImage()
         this, tr("Export image"),
         mLastDir.absoluteFilePath(editor->currentFileName() + ".png"),
         tr("PNG image (*.png);;JPEG image (*.jpg)"),
-        0, QFileDialog::DontUseNativeDialog);
+        nullptr);
 
     if (fileName.isEmpty())
         return;
