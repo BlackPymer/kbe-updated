@@ -37,6 +37,12 @@ set_target_properties(scg PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/plugins
 )
 
+if (WIN32)
+    # ELF shared libraries export every symbol; PE DLLs do not.  The Windows
+    # regression tests link against scg, so export its API explicitly.
+    set_target_properties(scg PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+endif()
+
 # Keep the plugin metadata next to the binary for debugging/inspection.
 add_custom_command(TARGET scg POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
