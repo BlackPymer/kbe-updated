@@ -91,11 +91,17 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$MINGW_PREFIX" \
             -DKBE_BUILD_SCS=OFF \
-            -DKBE_BUILD_TESTS=OFF
+            -DKBE_BUILD_TESTS=ON
 
       - name: Build
         shell: msys2 {0}
         run: cmake --build build --parallel "$(nproc)"
+
+      - name: Test
+        shell: msys2 {0}
+        run: |
+          cd build
+          ctest --output-on-failure
 
       - name: Package portable Windows build
         shell: msys2 {0}
