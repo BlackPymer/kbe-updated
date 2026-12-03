@@ -235,6 +235,30 @@ jobs:
           name: KBE-Studio-windows-x86_64
           path: release-assets
 
+      # Keep the rolling "latest" release free of obsolete builds: delete
+      # assets whose names are not part of this run (for example r7 after
+      # the revision moved to r8).
+      - name: Prune stale assets from the rolling release
+        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="latest"
+          if ! gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            exit 0
+          fi
+          keep=" $(cd release-assets && ls *.zip) "
+          while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            case "$keep" in
+              *" $name "*) ;;
+              *) gh release delete-asset "$tag" "$name" \
+                     -R "$GITHUB_REPOSITORY" --yes ;;
+            esac
+          done < <(gh release view "$tag" -R "$GITHUB_REPOSITORY" \
+                       --json assets --jq '.assets[].name')
+
       # Publishes a downloadable release:
       #  - branch build: updates the "latest" release
       #  - tag build:   creates a versioned release (e.g. v0.5.0)
