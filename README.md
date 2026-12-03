@@ -1,6 +1,6 @@
 # KBE Studio 0.5.0
 
-> **Download the latest Linux build:**
+> **Download the latest builds (Linux and Windows):**
 > [github.com/BlackPymer/kbe-updated/releases/latest](https://github.com/BlackPymer/kbe-updated/releases/latest)
 >
 > **Original application:**
@@ -129,7 +129,7 @@ cmake --build build --parallel
 ./scripts/package_linux.sh
 ```
 
-Creates `dist/KBE-Studio-0.5.0-r7-linux-x86_64.zip` with the application, Qt
+Creates `dist/KBE-Studio-0.5.0-r8-linux-x86_64.zip` with the application, Qt
 libraries/plugins and a `run-kbe.sh` launcher. Recipient platform: **Linux
 x86_64, Ubuntu 24.04+** (the binary is built against glibc 2.39). They only
 need to unzip and run:
@@ -138,6 +138,14 @@ need to unzip and run:
 chmod +x run-kbe.sh
 ./run-kbe.sh
 ```
+
+### Portable Windows package
+
+The Windows CI job produces
+`dist/KBE-Studio-0.5.0-r8-windows-x86_64.zip` (MSYS2 UCRT64, Qt 5.15). Unzip
+and run `kbe.exe`; the archive bundles Qt, the platform/image plugins and the
+MinGW runtime, so no separate Qt or MSYS2 installation is needed. The SCS
+plugin is not included in the Windows build.
 
 ### CI and releases
 

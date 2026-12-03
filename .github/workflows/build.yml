@@ -78,6 +78,7 @@ jobs:
             mingw-w64-ucrt-x86_64-qt5-tools
             mingw-w64-ucrt-x86_64-qt5-svg
             mingw-w64-ucrt-x86_64-qt5-imageformats
+            mingw-w64-ucrt-x86_64-angleproject
             mingw-w64-ucrt-x86_64-ntldd
             make
             zip
@@ -120,8 +121,17 @@ jobs:
           cp -r example/ru/space/. "$DIST/example/ru/space/"
 
           # Qt runtime, platform plugin, image formats, MinGW runtime.
-          windeployqt-qt5 --release --no-translations --no-opengl-sw \
-            --compiler-runtime --dir "$DIST" "$DIST/kbe.exe"
+          if ! windeployqt-qt5 --release --no-translations --no-opengl-sw \
+                --compiler-runtime --dir "$DIST" "$DIST/kbe.exe"; then
+              echo "::warning::windeployqt-qt5 returned non-zero; verifying the essentials"
+          fi
+          for required in Qt5Core.dll Qt5Gui.dll Qt5Widgets.dll \
+                          platforms/qwindows.dll; do
+              if [ ! -f "$DIST/$required" ]; then
+                  echo "Missing deployed Qt file: $required" >&2
+                  exit 1
+              fi
+          done
 
           # Libraries imported by the plugin but not by kbe.exe itself.
           for dll in Qt5Xml.dll Qt5Svg.dll; do
