@@ -101,6 +101,9 @@ jobs:
         shell: msys2 {0}
         run: |
           cd build
+          # Tests link against the scg plugin DLL; make it visible to the
+          # Windows loader (ELF builds resolve it through RPATH instead).
+          export PATH="$PWD/bin/plugins:$PATH"
           ctest --output-on-failure
 
       - name: Package portable Windows build
