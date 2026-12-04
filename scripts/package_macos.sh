@@ -165,12 +165,23 @@ for plugin in libqoffscreen.dylib libqminimal.dylib; do
     [ -f "$APP/Contents/PlugIns/platforms/$plugin" ] && \
         deployed_binaries+=("$APP/Contents/PlugIns/platforms/$plugin")
 done
-if otool -L "${deployed_binaries[@]}" \
-        | grep -E '/opt/homebrew|/usr/local/opt|/usr/local/Cellar' >/dev/null; then
-    echo "macOS bundle still references Homebrew paths" >&2
-    otool -L "${deployed_binaries[@]}" >&2
-    exit 1
-fi
+for binary in "${deployed_binaries[@]}"; do
+    own="$(basename "$binary")"
+    # Skip the LC_ID_DYLIB line (the plugin's own install name); only
+    # dependencies must point into the bundle.
+    bad_deps="$(otool -L "$binary" | tail -n +2 \
+        | grep -E '/opt/homebrew|/usr/local/opt|/usr/local/Cellar' \
+        | grep -v "/$own " || true)"
+    bad_rpaths="$(otool -l "$binary" \
+        | awk '/LC_RPATH/{found=1; next} found && /path /{print $2; found=0}' \
+        | grep -E '/opt/homebrew|/usr/local/opt|/usr/local/Cellar' || true)"
+    if [ -n "$bad_deps$bad_rpaths" ]; then
+        echo "macOS bundle still references Homebrew paths in $binary" >&2
+        printf '%s\n%s\n' "$bad_deps" "$bad_rpaths" >&2
+        otool -L "$binary" >&2
+        exit 1
+    fi
+done
 
 cd "$ROOT/dist"
 rm -f "$NAME.zip" "$NAME.zip.sha256"
