@@ -45,6 +45,15 @@ cp "$PLUGIN" "$APP/Contents/MacOS/plugins/scg.dylib"
 "$QTDIR/bin/macdeployqt" "$APP" -always-overwrite \
     -executable="$APP/Contents/MacOS/plugins/scg.dylib"
 
+# macdeployqt only deploys the Cocoa platform by default.  Keep the offscreen
+# and minimal platforms for headless smoke tests and CI.
+for plugin in libqoffscreen.dylib libqminimal.dylib; do
+    if [ -f "$QTDIR/plugins/platforms/$plugin" ]; then
+        cp "$QTDIR/plugins/platforms/$plugin" \
+            "$APP/Contents/PlugIns/platforms/$plugin"
+    fi
+done
+
 cp "$ROOT/tools/kbe_mcp.py" "$DIST/tools/kbe_mcp.py"
 cp "$ROOT/tools/kbe_update.py" "$DIST/tools/kbe_update.py"
 cp "$ROOT/docs/MCP.md" "$DIST/docs/MCP.md"

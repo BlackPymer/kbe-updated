@@ -422,6 +422,23 @@ jobs:
           MACOS_ARCH: ${{ matrix.arch }}
         run: ./scripts/package_macos.sh
 
+      - name: Smoke test packaged macOS app
+        run: |
+          set -euo pipefail
+          app="$(find dist -maxdepth 2 -type d -name 'KBE Studio.app' | head -1)"
+          test -n "$app"
+          log="$(mktemp)"
+          QT_QPA_PLATFORM=offscreen "$app/Contents/MacOS/kbe" \
+              --screenshot "$PWD/macos-smoke.png" >"$log" 2>&1
+          test -s "$PWD/macos-smoke.png"
+          grep -q "Load plugin" "$log"
+          if grep -q "Can't load plugin" "$log"; then
+              cat "$log"
+              exit 1
+          fi
+          ls -l "$PWD/macos-smoke.png"
+          echo "macOS app smoke test OK"
+
       - name: Test macOS auto-updater
         run: |
           set -euo pipefail
