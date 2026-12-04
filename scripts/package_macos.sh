@@ -98,6 +98,63 @@ for plugin in libqoffscreen.dylib libqminimal.dylib; do
     fi
 done
 
+# macdeployqt does not always follow @rpath dependencies of non-Qt dylibs
+# (for example libbrotlidec -> libbrotlicommon).  Walk the bundle and copy any
+# missing Homebrew library into Contents/Frameworks, recursively.
+find_homebrew_lib() {
+    local base="$1" dir
+    for dir in "$QTDIR/lib" "$(brew --prefix)/lib" /opt/homebrew/lib /usr/local/lib \
+               /opt/homebrew/opt/*/lib /usr/local/opt/*/lib \
+               /opt/homebrew/Cellar/*/*/lib /usr/local/Cellar/*/*/lib; do
+        if [ -f "$dir/$base" ]; then
+            printf '%s\n' "$dir/$base"
+            return 0
+        fi
+    done
+    return 1
+}
+
+collect_deps() {
+    local queue=() seen=() binary dep base src
+    while IFS= read -r binary; do
+        queue+=("$binary")
+    done < <(find "$APP/Contents" -type f -perm -111 -print)
+
+    local index=0
+    while [ "$index" -lt "${#queue[@]}" ]; do
+        binary="${queue[$index]}"
+        index=$((index + 1))
+        [ -f "$binary" ] || continue
+
+        while IFS= read -r dep; do
+            case "$dep" in
+                @rpath/*)       base="${dep#@rpath/}" ;;
+                @loader_path/*) base="${dep##*/}" ;;
+                @executable_path/*) base="${dep##*/}" ;;
+                /opt/homebrew/*|/usr/local/*) base="${dep##*/}" ;;
+                *) continue ;;
+            esac
+            case "$base" in */*) continue ;; esac   # frameworks are already bundled
+
+            if [ ! -e "$APP/Contents/Frameworks/$base" ]; then
+                src="$(find_homebrew_lib "$base" || true)"
+                if [ -n "$src" ]; then
+                    cp "$src" "$APP/Contents/Frameworks/$base"
+                    queue+=("$APP/Contents/Frameworks/$base")
+                fi
+            fi
+
+            case "$dep" in
+                /opt/homebrew/*|/usr/local/*)
+                    install_name_tool -change "$dep" "@rpath/$base" "$binary"
+                    ;;
+            esac
+        done < <(otool -L "$binary" | tail -n +2 | awk '{print $1}')
+    done
+}
+
+collect_deps
+
 cp "$ROOT/tools/kbe_mcp.py" "$DIST/tools/kbe_mcp.py"
 cp "$ROOT/tools/kbe_update.py" "$DIST/tools/kbe_update.py"
 cp "$ROOT/docs/MCP.md" "$DIST/docs/MCP.md"
