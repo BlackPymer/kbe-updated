@@ -93,13 +93,9 @@ int main(int argc, char *argv[])
 
     QDir binPath(QCoreApplication::applicationDirPath());
 
-    /* Set working directory */
-#ifdef Q_OS_MAC
-    binPath.cdUp();    /* Fix this on Mac because of the .app folder, */
-    binPath.cdUp();    /* which means that the actual executable is   */
-    binPath.cdUp();    /* three levels deep. Grrr.                    */
-#endif
-
+    // The macOS package keeps KBE's plugins in Contents/MacOS/plugins, next
+    // to the executable.  Qt frameworks and Qt plugins are deployed into the
+    // same .app bundle by macdeployqt.
     QDir root_dir = binPath;
 
     //#if KBE_DEBUG_MODE

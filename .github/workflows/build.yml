@@ -140,7 +140,7 @@ jobs:
           set -euo pipefail
           VERSION="0.5.0"
           REVISION="$(sed -n 's/.*BUILD_REVISION "\([^"]*\)".*/\1/p' sources/kbe/version.h)"
-          [ -n "$REVISION" ] || REVISION="r12"
+          [ -n "$REVISION" ] || REVISION="r13"
           NAME="KBE-Studio-${VERSION}-${REVISION}-windows-x86_64"
           DIST="dist/$NAME"
 
@@ -380,9 +380,86 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
 
+  macos:
+    name: macOS ${{ matrix.arch }} (Qt 5.15)
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Qt 5 and Ninja
+        run: |
+          brew install qt@5 ninja
+          echo "QTDIR=$(brew --prefix qt@5)" >> "$GITHUB_ENV"
+          echo "$(brew --prefix qt@5)/bin" >> "$GITHUB_PATH"
+
+      - name: Configure
+        run: |
+          cmake -S sources -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QTDIR" \
+            -DKBE_BUILD_SCS=OFF \
+            -DKBE_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+
+      - name: Test
+        working-directory: build
+        run: ctest --output-on-failure
+
+      - name: Package macOS app
+        env:
+          MACOS_ARCH: ${{ matrix.arch }}
+        run: ./scripts/package_macos.sh
+
+      - name: Test macOS auto-updater
+        run: |
+          set -euo pipefail
+          pkg="$(ls -d dist/KBE-Studio-*-macos-*)"
+          work="$(mktemp -d)"
+          cp -R "$pkg" "$work/install"
+          cp -R "$pkg" "$work/newroot"
+          python3 - "$work/newroot/build-info.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          path = Path(sys.argv[1])
+          data = json.loads(path.read_text(encoding="utf-8"))
+          data["revision"] = "r99"
+          path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          PY
+          (cd "$work" && zip -qry update.zip newroot)
+          "$work/install/update.sh" --from-zip "$work/update.zip" \
+              --revision r99 --yes --no-restart
+          grep -q '"revision": "r99"' "$work/install/build-info.json"
+          test -x "$work/install/update.sh"
+          test -x "$work/install/update.command"
+          test -d "$work/install/KBE Studio.app"
+          codesign --verify --deep --strict "$work/install/KBE Studio.app"
+          echo "macOS auto-updater OK"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KBE-Studio-macos-${{ matrix.arch }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+
   release:
     name: Publish release
-    needs: [linux, windows]
+    needs: [linux, windows, macos]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
 
@@ -399,9 +476,16 @@ jobs:
           name: KBE-Studio-windows-x86_64
           path: release-assets
 
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: KBE-Studio-macos-*
+          path: release-assets
+          merge-multiple: true
+
       # Keep the rolling "latest" release free of obsolete builds: delete
       # assets whose names are not part of this run (for example r7 after
-      # the revision moved to r12).
+      # the revision moved to r13).
       - name: Prune stale assets from the rolling release
         if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
         env:
@@ -436,6 +520,7 @@ jobs:
 
             - Linux x86_64: Ubuntu 24.04+, glibc 2.39, X11/Wayland — run `./run-kbe.sh`
             - Windows x86_64: MinGW build — run `kbe.exe`
+            - macOS arm64 / x86_64: open `KBE Studio.app`
             - Auto-update: `./update.sh` / `update.cmd` (Python 3.8+)
             - SHA256 checksums are published next to each archive
             - Live collaboration works between Linux and Windows hosts/guests

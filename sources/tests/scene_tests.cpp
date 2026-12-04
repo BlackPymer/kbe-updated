@@ -16,7 +16,11 @@
 
 #include <QApplication>
 #include <QDomDocument>
+#include <QGraphicsView>
+#include <QImage>
+#include <QPainter>
 #include <QTemporaryDir>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUndoStack>
@@ -188,6 +192,149 @@ static void testSerializationRoundTrip()
     CHECK(state == state2, "serialization must be stable");
 }
 
+static SCgObject *findObjectByUid(SCgScene &scene, const QUuid &uid)
+{
+    for (QGraphicsItem *item : scene.items())
+    {
+        if (!SCgObject::isSCgObjectType(item->type()))
+            continue;
+        SCgObject *object = static_cast<SCgObject*>(item);
+        if (object->uid() == uid)
+            return object;
+    }
+    return 0;
+}
+
+class GridRenderScene : public SCgScene
+{
+public:
+    explicit GridRenderScene(QUndoStack *undo) : SCgScene(undo) {}
+
+    void renderGrid(QImage &image, const QRectF &rect)
+    {
+        image.fill(Qt::white);
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        painter.translate(-rect.topLeft());
+        drawBackground(&painter, rect);
+        painter.end();
+    }
+};
+
+static void testGridPhaseIsStableWhileObjectsMove()
+{
+    QUndoStack undo;
+    GridRenderScene scene(&undo);
+    QGraphicsView view(&scene);
+    view.scale(1.3, 1.3); // fractional scene step, the old jitter trigger
+    scene.setDrawGrid(true, QColor("#8090a0"), 20, 20);
+
+    const QSize size(180, 140);
+    const QRectF first(-0.37, -0.29, size.width(), size.height());
+    const qreal step = 20.0 / 1.3;
+    // Five steps is the major-line period, so the visible pattern is the
+    // same; only the old floating-point phase drift would change it.
+    const QRectF next = first.translated(5 * step, 5 * step);
+
+    QImage image1(size, QImage::Format_ARGB32_Premultiplied);
+    QImage image2(size, QImage::Format_ARGB32_Premultiplied);
+    scene.renderGrid(image1, first);
+    scene.renderGrid(image2, next);
+
+    CHECK(image1 == image2,
+          "grid must stay anchored to the scene when the exposed rect moves "
+          "by one grid step");
+}
+
+static void testSerializationPreservesContourContents()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+
+    SCgContour *outer = scene.createSCgContour(
+        QVector<QPointF>() << QPointF(0, 0) << QPointF(400, 0)
+                           << QPointF(400, 400) << QPointF(0, 400));
+    SCgContour *inner = scene.createSCgContour(
+        QVector<QPointF>() << QPointF(150, 150) << QPointF(350, 150)
+                           << QPointF(350, 350) << QPointF(150, 350));
+    SCgNode *insideInner = scene.createSCgNode(QPointF(220, 220));
+    SCgNode *insideOuter = scene.createSCgNode(QPointF(80, 80));
+    insideInner->setIdtfValue("inside inner");
+    insideOuter->setIdtfValue("inside outer");
+
+    inner->setParentItem(outer);
+    insideInner->setParentItem(inner);
+    insideOuter->setParentItem(outer);
+
+    const QUuid outerUid = outer->uid();
+    const QUuid innerUid = inner->uid();
+    const QUuid innerNodeUid = insideInner->uid();
+    const QUuid outerNodeUid = insideOuter->uid();
+    const QPointF innerNodeScenePos = insideInner->scenePos();
+    const QPointF outerNodeScenePos = insideOuter->scenePos();
+
+    const QByteArray state = scene.serializeState();
+    const QJsonArray serialized =
+        QJsonDocument::fromJson(state).object().value("objects").toArray();
+    CHECK(serialized.size() == 4,
+          "live state must include objects nested in contours");
+
+    QUndoStack undo2;
+    SCgScene scene2(&undo2);
+    QString error;
+    CHECK(scene2.applyState(state, &error),
+          qPrintable(QString("nested state must apply: %1").arg(error)));
+
+    SCgObject *outer2 = findObjectByUid(scene2, outerUid);
+    SCgObject *inner2 = findObjectByUid(scene2, innerUid);
+    SCgNode *innerNode2 = static_cast<SCgNode*>(
+        findObjectByUid(scene2, innerNodeUid));
+    SCgNode *outerNode2 = static_cast<SCgNode*>(
+        findObjectByUid(scene2, outerNodeUid));
+
+    CHECK(outer2 && inner2 && innerNode2 && outerNode2,
+          "nested contours and their nodes must survive a live-state round trip");
+    if (outer2 && inner2 && innerNode2 && outerNode2)
+    {
+        CHECK(inner2->parentItem() == outer2,
+              "inner contour must remain inside the outer contour");
+        CHECK(innerNode2->parentItem() == inner2,
+              "node must remain inside the inner contour");
+        CHECK(outerNode2->parentItem() == outer2,
+              "node must remain inside the outer contour");
+        CHECK(pointsClose(innerNode2->scenePos(), innerNodeScenePos),
+              "node inside the inner contour must keep its scene position");
+        CHECK(pointsClose(outerNode2->scenePos(), outerNodeScenePos),
+              "node inside the outer contour must keep its scene position");
+    }
+
+    CHECK(scene2.serializeState() == state,
+          "nested-contour serialization must be stable");
+}
+
+static void testIdentifiersCompatibleWithKbe04()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+
+    SCgNode *left = scene.createSCgNode(QPointF(0, 0));
+    left->setIdtfValue("left");
+    left->setTypeAlias("node/const/general");
+    left->setIdtfPos(SCgNode::Left);
+
+    SCgNode *right = scene.createSCgNode(QPointF(100, 0));
+    right->setIdtfValue("right");
+    right->setTypeAlias("node/const/general");
+    right->setIdtfPos(SCgNode::Right);
+
+    CHECK(int(SCgNode::Left) == 4 && int(SCgNode::Right) == 5,
+          "KBE 0.4 identifier positions must keep persisted values 4 and 5");
+    CHECK(left->idtfPos() == SCgNode::Left,
+          "left identifier position must survive the enum");
+    CHECK(right->idtfPos() == SCgNode::Right,
+          "right identifier position must survive the enum");
+}
+
 static void testDeletingNodeDoesNotDeleteNeighbours()
 {
     QUndoStack undo;
@@ -345,7 +492,10 @@ int main(int argc, char *argv[])
     testMultiSelectionDeleteIsUndoable();
     testContourDeleteUndo();
     testLegacyGwfTypes();
+    testGridPhaseIsStableWhileObjectsMove();
     testSerializationRoundTrip();
+    testSerializationPreservesContourContents();
+    testIdentifiersCompatibleWithKbe04();
     testGwfRoundTripKeepsUid();
     testUndoRedoDoesNotDoubleDelete();
 

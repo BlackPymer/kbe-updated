@@ -231,43 +231,72 @@ def safe_extract(archive: Path, destination: Path) -> None:
             target = (destination / name).resolve()
             if os.path.commonpath([str(destination), str(target)]) != str(destination):
                 die("unsafe path in archive: " + name)
+
+            mode = (member.external_attr >> 16) & 0xFFFF
+            is_symlink = (mode & 0o170000) == 0o120000
+            if is_symlink:
+                # macOS .app bundles contain framework symlinks.  Python's
+                # extract() would turn them into tiny regular files instead of
+                # links, so recreate them explicitly.
+                if sys.platform.startswith("win"):
+                    die("archive contains a symlink, which is not supported "
+                        "on Windows: " + name)
+                link_target = source.read(member).decode("utf-8")
+                resolved = (target.parent / link_target).resolve()
+                if os.path.commonpath([str(destination), str(resolved)]) \
+                        != str(destination):
+                    die("unsafe symlink target in archive: " + name)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.exists() or target.is_symlink():
+                    target.unlink()
+                os.symlink(link_target, target)
+                continue
+
             source.extract(member, destination)
 
             # Python's extract() does not apply Unix mode bits from the ZIP.
             # Restore them so the updated kbe/run-kbe.sh/update.sh stay
             # executable.
             if not sys.platform.startswith("win"):
-                mode = (member.external_attr >> 16) & 0o777
-                if mode:
+                file_mode = mode & 0o777
+                if file_mode:
                     try:
-                        target.chmod((mode | 0o700) if member.is_dir() else mode)
+                        target.chmod((file_mode | 0o700)
+                                     if member.is_dir() else file_mode)
                     except OSError:
                         pass
 
 
-def find_new_root(extract_dir: Path) -> Path:
-    def has_app(path: Path) -> bool:
-        return (path / "kbe.exe").is_file() or (path / "kbe").is_file()
+def is_install_root(path: Path) -> bool:
+    if (path / "kbe").is_file() or (path / "kbe.exe").is_file():
+        return True
+    for app in path.glob("*.app"):
+        if (app / "Contents/MacOS/kbe").is_file():
+            return True
+    return False
 
-    if has_app(extract_dir):
+
+def find_new_root(extract_dir: Path) -> Path:
+    if is_install_root(extract_dir):
         return extract_dir
 
     children = [item for item in extract_dir.iterdir() if item.is_dir()]
     prefixed = [item for item in children
-                if item.name.startswith(PRODUCT_PREFIX) and has_app(item)]
+                if item.name.startswith(PRODUCT_PREFIX)
+                and is_install_root(item)]
     if len(prefixed) == 1:
         return prefixed[0]
-    if len(children) == 1 and has_app(children[0]):
+    if len(children) == 1 and is_install_root(children[0]):
         return children[0]
 
-    die("archive does not contain kbe/kbe.exe")
+    die("archive does not contain kbe/kbe.exe or a KBE Studio .app bundle")
     raise AssertionError("unreachable")
 
 
 def ensure_executables(root: Path) -> None:
     if sys.platform.startswith("win"):
         return
-    for name in ("kbe", "run-kbe.sh", "update.sh"):
+    for name in ("kbe", "run-kbe.sh", "update.sh", "update.command"):
         path = root / name
         if path.is_file():
             try:
@@ -287,6 +316,19 @@ def app_is_running(install_dir: Path) -> bool:
         except (OSError, subprocess.SubprocessError):
             return False
         return "kbe.exe" in (result.stdout or "").lower()
+
+    if sys.platform == "darwin":
+        for app in install_dir.glob("*.app"):
+            executable = app / "Contents/MacOS/kbe"
+            try:
+                result = subprocess.run(
+                    ["pgrep", "-f", str(executable)],
+                    capture_output=True, text=True, timeout=5)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if result.returncode == 0:
+                return True
+        return False
 
     executable = (install_dir / "kbe").resolve()
     proc = Path("/proc")
@@ -354,6 +396,12 @@ def relaunch(install_dir: Path) -> None:
                              creationflags=flags, close_fds=True)
         return
 
+    if sys.platform == "darwin":
+        for app in install_dir.glob("*.app"):
+            if app.is_dir():
+                subprocess.Popen(["open", str(app)], cwd=str(install_dir))
+                return
+
     runner = install_dir / "run-kbe.sh"
     executable = runner if runner.is_file() else install_dir / "kbe"
     if executable.is_file():
@@ -398,10 +446,9 @@ def main() -> int:
     install_dir = install_dir.resolve()
     if not install_dir.is_dir():
         die("installation directory does not exist: " + str(install_dir))
-    if not (install_dir / "kbe").is_file() \
-            and not (install_dir / "kbe.exe").is_file():
-        die("not a KBE Studio installation (no kbe/kbe.exe in %s); "
-            "pass --install-dir explicitly" % install_dir)
+    if not is_install_root(install_dir):
+        die("not a KBE Studio installation (no kbe/kbe.exe or .app bundle "
+            "in %s); pass --install-dir explicitly" % install_dir)
 
     info = read_build_info(install_dir)
     target_platform = args.platform or info["platform"] or platform_key()

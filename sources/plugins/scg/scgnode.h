@@ -25,7 +25,12 @@ public:
         BottomRight = 0,
         BottomLeft,
         TopLeft,
-        TopRight
+        TopRight,
+        // KBE 0.4.x also supports identifiers strictly to the left/right of
+        // the node.  The numeric values are persisted in .gwf files, so they
+        // must stay compatible (4 = Left, 5 = Right).
+        Left,
+        Right
     } IdentifierPosition;
 
     /*! Type for qgraphicsitem_cast

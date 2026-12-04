@@ -63,17 +63,21 @@ SCgNode::IdentifierPosition SCgNodeTextItem::posToIdtfPos(const QPointF &point) 
 
     if (x > 0)
     {
-        if (y > 0)
+        if (y > 8)
             idtfPos = SCgNode::BottomRight;
-        else
+        if (y < -8)
             idtfPos = SCgNode::TopRight;
+        if (y >= -8 && y <= 8)
+            idtfPos = SCgNode::Right;
     }
     else
     {
-        if (y > 0)
+        if (y > 8)
             idtfPos = SCgNode::BottomLeft;
-        else
+        if (y < -8)
             idtfPos = SCgNode::TopLeft;
+        if (y >= -8 && y <= 8)
+            idtfPos = SCgNode::Left;
     }
 
     return idtfPos;
@@ -96,6 +100,20 @@ void SCgNodeTextItem::updateTextPos(SCgNode::IdentifierPosition pos)
         newPos.setY(parentRect.top() - rect.height() + 8);
     else
         newPos.setY(parentRect.bottom() - 8);
+
+    // KBE 0.4.x layout: identifiers strictly to the left/right sit near the
+    // bottom edge instead of the bottom-right corner.  Old .gwf files store
+    // idtf_pos=4/5 for these, so reproduce the original offsets exactly.
+    if (pos == SCgNode::Right)
+    {
+        newPos.setX(parentRect.right() - 4);
+        newPos.setY(parentRect.bottom() - 24);
+    }
+    if (pos == SCgNode::Left)
+    {
+        newPos.setX(parentRect.left() - rect.width() + 4);
+        newPos.setY(parentRect.bottom() - 24);
+    }
 
     setPos(newPos);
     // Never change the scene selection from a layout helper.  The old code

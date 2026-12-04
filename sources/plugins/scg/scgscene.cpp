@@ -62,6 +62,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <algorithm>
+#include <cmath>
 #include <functional>
 
 SCgScene::SCgScene(QUndoStack *undoStack, QObject *parent) :
@@ -845,31 +846,36 @@ void SCgScene::drawBackground(QPainter* painter, const QRectF& rect)
     if (columns * rows > 100000)
         return;
 
-    const qreal left = int(rect.left()) - (int(rect.left()) % int(qMax<qreal>(1.0, stepX)));
-    const qreal top = int(rect.top()) - (int(rect.top()) % int(qMax<qreal>(1.0, stepY)));
-    const int firstColumn = int(qRound(left / stepX));
-    const int firstRow = int(qRound(top / stepY));
+    // Anchor the grid to the scene origin.  The old code derived the phase
+    // from the (fractional) exposed rectangle and truncated the step to an
+    // integer; moving a node changed the scene rect and made the whole grid
+    // jump by a pixel or two.  Computing the first/last line from zero keeps
+    // the grid stable while objects move, zoom or scroll.
+    const int firstColumn = int(std::floor(rect.left() / stepX));
+    const int firstRow = int(std::floor(rect.top() / stepY));
+    const int lastColumn = int(std::ceil(rect.right() / stepX));
+    const int lastRow = int(std::ceil(rect.bottom() / stepY));
 
     QVector<QLineF> minorLines;
     QVector<QLineF> majorLines;
-    minorLines.reserve(int(columns + rows));
-    majorLines.reserve(int((columns + rows) / 5) + 2);
+    minorLines.reserve(lastColumn - firstColumn + lastRow - firstRow + 2);
+    majorLines.reserve((minorLines.capacity() / 5) + 2);
 
-    for (int col = 0; col < int(columns) + 1; ++col)
+    for (int col = firstColumn; col <= lastColumn; ++col)
     {
-        const qreal x = left + col * stepX;
+        const qreal x = col * stepX;
         QLineF line(x, rect.top(), x, rect.bottom());
-        if (qAbs(firstColumn + col) % 5 == 0)
+        if (col % 5 == 0)
             majorLines.append(line);
         else
             minorLines.append(line);
     }
 
-    for (int row = 0; row < int(rows) + 1; ++row)
+    for (int row = firstRow; row <= lastRow; ++row)
     {
-        const qreal y = top + row * stepY;
+        const qreal y = row * stepY;
         QLineF line(rect.left(), y, rect.right(), y);
-        if (qAbs(firstRow + row) % 5 == 0)
+        if (row % 5 == 0)
             majorLines.append(line);
         else
             minorLines.append(line);
@@ -1064,7 +1070,7 @@ QByteArray SCgScene::serializeState() const
             continue;
 
         SCgObject *object = static_cast<SCgObject*>(item);
-        if (object->isDead() || object->parentItem())
+        if (object->isDead())
             continue;
 
         QJsonObject json;
