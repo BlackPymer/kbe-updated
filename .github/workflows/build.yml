@@ -428,8 +428,13 @@ jobs:
           app="$(find dist -maxdepth 2 -type d -name 'KBE Studio.app' | head -1)"
           test -n "$app"
           log="$(mktemp)"
+          set +e
           QT_QPA_PLATFORM=offscreen "$app/Contents/MacOS/kbe" \
               --screenshot "$PWD/macos-smoke.png" >"$log" 2>&1
+          status=$?
+          set -e
+          cat "$log"
+          test "$status" -eq 0
           test -s "$PWD/macos-smoke.png"
           grep -q "Load plugin" "$log"
           if grep -q "Can't load plugin" "$log"; then
