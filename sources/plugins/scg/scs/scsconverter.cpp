@@ -14,12 +14,16 @@
 #include "scgobject.h"
 #include "scgcontent.h"
 
+#include <QColor>
 #include <QGraphicsItem>
+#include <QRegExp>
 #include <QSet>
 #include <QStringList>
+#include <QUuid>
 #include <QtMath>
 #include <functional>
 
+using Scs::ContourSpec;
 using Scs::Document;
 using Scs::NodeSpec;
 using Scs::PairSpec;
@@ -365,7 +369,9 @@ class Parser
 public:
     explicit Parser(const QString &text) : mAnon(0), mPairCounter(0)
     {
+        parseMetadata(text);
         parseText(stripComments(text));
+        normalizeContours();
     }
 
     Document document() const { return mDocument; }
@@ -375,6 +381,116 @@ private:
     QHash<QString, Element> mAliases;
     int mAnon;
     int mPairCounter;
+
+    void removeNodeSpec(const QString &key)
+    {
+        if (!mDocument.nodeIndex.contains(key))
+            return;
+        const int index = mDocument.nodeIndex.take(key);
+        mDocument.nodes.removeAt(index);
+        mDocument.nodeIndex.clear();
+        for (int i = 0; i < mDocument.nodes.size(); ++i)
+            mDocument.nodeIndex[mDocument.nodes.at(i).key] = i;
+    }
+
+    ContourSpec &ensureContourSpec(const QString &key)
+    {
+        if (!mDocument.contourIndex.contains(key))
+        {
+            ContourSpec spec;
+            spec.key = key;
+            spec.hasPoints = false;
+            mDocument.contourIndex[key] = mDocument.contours.size();
+            mDocument.contours.append(spec);
+        }
+        return mDocument.contours[mDocument.contourIndex[key]];
+    }
+
+    void markContour(const Element &element)
+    {
+        if (element.key.isEmpty())
+            return;
+        ContourSpec &spec = ensureContourSpec(element.key);
+        spec.idtf = element.key.startsWith(QLatin1String("kbe_contour_"))
+                ? QString() : element.idtf;
+        mDocument.contourKeys.insert(element.key);
+        removeNodeSpec(element.key);
+    }
+
+    void addContourChild(const QString &contourKey, const QString &childKey)
+    {
+        if (contourKey.isEmpty() || childKey.isEmpty() || contourKey == childKey)
+            return;
+        ContourSpec &spec = ensureContourSpec(contourKey);
+        if (!spec.children.contains(childKey))
+            spec.children.append(childKey);
+    }
+
+    void parseMetadata(const QString &text)
+    {
+        const QStringList lines = text.split(QLatin1Char('\n'));
+        for (const QString &raw : lines)
+        {
+            const QString line = raw.trimmed();
+            if (!line.startsWith(QLatin1String("//")))
+                continue;
+            if (line.contains(QLatin1String("kbe-contours-managed")))
+            {
+                mDocument.contourManaged = true;
+                continue;
+            }
+            if (!line.contains(QLatin1String("kbe-contour ")))
+                continue;
+
+            const QStringList tokens = line.mid(2).trimmed()
+                    .split(QRegExp(QStringLiteral("\\s+")), QString::SkipEmptyParts);
+            if (tokens.size() < 2 || tokens.at(0) != QLatin1String("kbe-contour"))
+                continue;
+
+            ContourSpec &spec = ensureContourSpec(nodeKeyForIdtf(tokens.at(1)));
+            for (int i = 2; i < tokens.size(); ++i)
+            {
+                const QString token = tokens.at(i);
+                if (token.startsWith(QLatin1String("points=")))
+                {
+                    const QString value = token.mid(7);
+                    for (const QString &pair : value.split(QLatin1Char(';'),
+                                                           QString::SkipEmptyParts))
+                    {
+                        const QStringList xy = pair.split(QLatin1Char(','));
+                        if (xy.size() == 2)
+                            spec.points.append(QPointF(xy.at(0).toDouble(),
+                                                       xy.at(1).toDouble()));
+                    }
+                    spec.hasPoints = !spec.points.isEmpty();
+                }
+                else if (token.startsWith(QLatin1String("color=")))
+                    spec.color = token.mid(6);
+                else if (token.startsWith(QLatin1String("back=")))
+                    spec.colorBack = token.mid(5);
+                else if (token.startsWith(QLatin1String("uid=")))
+                    spec.uid = token.mid(4);
+            }
+        }
+    }
+
+    void normalizeContours()
+    {
+        QVector<PairSpec> filtered;
+        for (const PairSpec &pair : mDocument.pairs)
+        {
+            if (mDocument.contourKeys.contains(pair.beginKey))
+            {
+                addContourChild(pair.beginKey, pair.endKey);
+                continue;
+            }
+            filtered.append(pair);
+        }
+        mDocument.pairs = filtered;
+        mDocument.pairIndex.clear();
+        for (int i = 0; i < mDocument.pairs.size(); ++i)
+            mDocument.pairIndex[mDocument.pairs.at(i).key] = i;
+    }
 
     QString addNode(const QString &idtf, const QString &typeAlias,
                     const QString &content = QString(),
@@ -489,8 +605,13 @@ private:
 
         // Type keynodes describe the type of another node; they are not
         // ordinary graph nodes and must not appear in the resulting scene.
-        if (typeAlias.isEmpty() && !keynodeType(idtf).isEmpty())
+        if (typeAlias.isEmpty() &&
+            (idtf == QLatin1String("kbe_contour") || !keynodeType(idtf).isEmpty()))
             return Element(Element::Node, QStringLiteral("type:") + idtf, idtf);
+
+        // A contour identifier may already be known from its declaration.
+        if (mDocument.contourKeys.contains(nodeKeyForIdtf(idtf)))
+            return Element(Element::Node, nodeKeyForIdtf(idtf), idtf);
 
         const QString key = addNode(idtf, typeAlias);
         return Element(Element::Node, key, idtf);
@@ -618,9 +739,28 @@ private:
             return Element();
         }
 
-        // A triple to a type keynode describes a node type, not an edge.
         const QString subjectIdtf = subject.idtf;
         const QString objectIdtf = object.idtf;
+
+        // `contour <- kbe_contour` declares a contour; following membership
+        // edges (`contour -> child`) describe its children.
+        if (objectIdtf == QLatin1String("kbe_contour") && subject.kind == Element::Node)
+        {
+            markContour(subject);
+            return subject;
+        }
+        if (subjectIdtf == QLatin1String("kbe_contour") && object.kind == Element::Node)
+        {
+            markContour(object);
+            return object;
+        }
+        if (mDocument.contourKeys.contains(subject.key))
+        {
+            addContourChild(subject.key, object.key);
+            return subject;
+        }
+
+        // A triple to a type keynode describes a node type, not an edge.
         const QString subjectType = keynodeType(subjectIdtf);
         const QString objectType = keynodeType(objectIdtf);
         if (!subjectType.isEmpty() && object.kind == Element::Node &&
@@ -853,6 +993,7 @@ QString Converter::generate(SCgScene *scene)
 
     QList<SCgNode*> nodes;
     QList<SCgPair*> pairs;
+    QList<SCgContour*> contours;
     for (QGraphicsItem *item : scene->items())
     {
         if (!item || !SCgObject::isSCgObjectType(item->type()))
@@ -864,6 +1005,24 @@ QString Converter::generate(SCgScene *scene)
             nodes.append(static_cast<SCgNode*>(object));
         else if (object->type() == SCgPair::Type)
             pairs.append(static_cast<SCgPair*>(object));
+        else if (object->type() == SCgContour::Type)
+            contours.append(static_cast<SCgContour*>(object));
+    }
+
+    QHash<SCgContour*, QString> contourIds;
+    QSet<QString> usedContourIds;
+    for (SCgContour *contour : contours)
+    {
+        QString id = contour->idtfValue().trimmed();
+        if (id.isEmpty() || id.contains(QRegExp(QStringLiteral("[\\s;|\\[\\]\\(\\)]"))))
+            id = QStringLiteral("kbe_contour_%1")
+                    .arg(contour->uid().toString(QUuid::WithoutBraces).left(8));
+        QString candidate = id;
+        int suffix = 1;
+        while (usedContourIds.contains(candidate))
+            candidate = QStringLiteral("%1_%2").arg(id).arg(suffix++);
+        usedContourIds.insert(candidate);
+        contourIds.insert(contour, candidate);
     }
 
     QSet<SCgObject*> referencedPairs;
@@ -877,6 +1036,44 @@ QString Converter::generate(SCgScene *scene)
 
     QSet<SCgObject*> visiting;
     QStringList lines;
+    lines.append(QStringLiteral("// kbe-contours-managed"));
+
+    for (SCgContour *contour : contours)
+    {
+        const QString id = contourIds.value(contour);
+        QStringList points;
+        for (const QPointF &point : contour->scenePoints())
+            points.append(QStringLiteral("%1,%2")
+                          .arg(point.x(), 0, 'g', 12)
+                          .arg(point.y(), 0, 'g', 12));
+
+        lines.append(QStringLiteral("// kbe-contour %1 points=%2 color=%3 back=%4 uid=%5")
+                     .arg(id,
+                          points.join(QLatin1Char(';')),
+                          contour->color().name(QColor::HexArgb),
+                          contour->colorBack().name(QColor::HexArgb),
+                          contour->uid().toString(QUuid::WithoutBraces)));
+        lines.append(QStringLiteral("%1 <- kbe_contour;;").arg(id));
+
+        for (QGraphicsItem *childItem : contour->childItems())
+        {
+            if (!childItem || !SCgObject::isSCgObjectType(childItem->type()))
+                continue;
+            SCgObject *child = static_cast<SCgObject*>(childItem);
+            if (child->isDead() || child == contour)
+                continue;
+            if (child->type() == SCgBus::Type)
+                continue;
+
+            QString childExpression;
+            if (child->type() == SCgContour::Type)
+                childExpression = contourIds.value(static_cast<SCgContour*>(child));
+            else
+                childExpression = expressionFor(child, visiting, &referencedPairs);
+            if (!childExpression.isEmpty())
+                lines.append(QStringLiteral("%1 -> %2;;").arg(id, childExpression));
+        }
+    }
 
     for (SCgNode *node : nodes)
     {
@@ -1086,9 +1283,126 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
         }
     }
 
-    // Remove objects that are no longer present in the SCS document.  Leave
-    // contours and buses alone: SCS has no direct representation for them and
-    // they must survive a text edit.
+    // Contours are represented as structure-like nodes with membership
+    // edges.  Reuse existing contours by UID/idtf so their geometry and
+    // nesting survive an SCS edit; otherwise create them from the metadata.
+    QHash<QString, SCgContour*> contoursByKey;
+    QSet<SCgContour*> usedContours;
+    QList<SCgContour*> oldContours;
+    QHash<QString, SCgContour*> oldContoursByUid;
+    QHash<QString, SCgContour*> oldContoursByIdtf;
+
+    for (QGraphicsItem *item : scene->items())
+    {
+        if (!item || item->type() != SCgContour::Type)
+            continue;
+        SCgContour *contour = static_cast<SCgContour*>(item);
+        if (contour->isDead())
+            continue;
+        oldContours.append(contour);
+        oldContoursByUid.insert(contour->uid().toString(QUuid::WithoutBraces), contour);
+        if (!contour->idtfValue().trimmed().isEmpty())
+            oldContoursByIdtf.insert(contour->idtfValue(), contour);
+    }
+
+    for (const ContourSpec &spec : document.contours)
+    {
+        SCgContour *contour = 0;
+        if (!spec.uid.isEmpty())
+            contour = oldContoursByUid.value(spec.uid, 0);
+        if (!contour && !spec.idtf.isEmpty())
+            contour = oldContoursByIdtf.value(spec.idtf, 0);
+
+        if (!contour)
+        {
+            QVector<QPointF> points = spec.points;
+            if (points.size() < 3)
+            {
+                points << QPointF(-80, -60) << QPointF(80, -60)
+                       << QPointF(80, 60) << QPointF(-80, 60);
+            }
+            contour = scene->createSCgContour(points);
+        }
+        else if (spec.hasPoints && spec.points.size() >= 3)
+            contour->setPoints(spec.points);
+
+        if (!spec.uid.isEmpty())
+            contour->setUid(QUuid(spec.uid));
+        contour->setIdtfValue(spec.idtf);
+        const QColor color(spec.color);
+        if (color.isValid())
+            contour->setColor(color);
+        const QColor colorBack(spec.colorBack);
+        if (colorBack.isValid())
+            contour->setColorBack(colorBack);
+
+        contoursByKey.insert(spec.key, contour);
+        usedContours.insert(contour);
+    }
+
+    // Detach old children before rebuilding membership; otherwise a contour
+    // would keep objects that the text has removed.
+    for (SCgContour *contour : usedContours)
+    {
+        const QList<QGraphicsItem*> children = contour->childItems();
+        for (QGraphicsItem *childItem : children)
+        {
+            if (!childItem || !SCgObject::isSCgObjectType(childItem->type()))
+                continue;
+            static_cast<SCgObject*>(childItem)->setParentItem(0);
+        }
+    }
+
+    for (const ContourSpec &spec : document.contours)
+    {
+        SCgContour *contour = contoursByKey.value(spec.key, 0);
+        if (!contour)
+            continue;
+        for (const QString &childKey : spec.children)
+        {
+            SCgObject *child = 0;
+            if (nodesByKey.contains(childKey))
+                child = nodesByKey.value(childKey);
+            else if (pairsByKey.contains(childKey))
+                child = pairsByKey.value(childKey);
+            else if (contoursByKey.contains(childKey))
+                child = contoursByKey.value(childKey);
+            if (child && child != contour && !child->isDead())
+                child->setParentItem(contour);
+        }
+    }
+
+    // If no explicit geometry was available, fit the contour around its
+    // children (the original 4.x behaviour).
+    for (const ContourSpec &spec : document.contours)
+    {
+        if (spec.hasPoints)
+            continue;
+        SCgContour *contour = contoursByKey.value(spec.key, 0);
+        if (contour)
+            contour->minimize();
+    }
+
+    if (document.contourManaged)
+    {
+        scene->clearSelection();
+        for (SCgContour *contour : oldContours)
+        {
+            if (!contour || usedContours.contains(contour))
+                continue;
+            const QList<QGraphicsItem*> children = contour->childItems();
+            for (QGraphicsItem *childItem : children)
+                if (childItem && SCgObject::isSCgObjectType(childItem->type()))
+                    static_cast<SCgObject*>(childItem)->setParentItem(0);
+            contour->setSelected(true);
+        }
+        if (!scene->selectedItems().isEmpty())
+            scene->deleteSelObjectsCommand(0, false);
+        scene->clearSelection();
+    }
+
+    // Remove objects that are no longer present in the SCS document.  Buses
+    // are left intact; contour membership above decides which nodes remain.
     // Remove stale edges first, then stale nodes.  Deleting a node cascades
     // to incident arrows; doing it in one batch could make a later command
     // operate on an already deleted arrow.

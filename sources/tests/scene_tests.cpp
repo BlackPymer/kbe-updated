@@ -427,6 +427,79 @@ static void testScsPreservesExistingLayout()
           "applying SCS must keep existing node positions");
 }
 
+static void testScsPreservesContours()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+
+    SCgContour *outer = scene.createSCgContour(
+        QVector<QPointF>() << QPointF(20, 20) << QPointF(520, 20)
+                           << QPointF(520, 420) << QPointF(20, 420));
+    SCgContour *inner = scene.createSCgContour(
+        QVector<QPointF>() << QPointF(160, 120) << QPointF(380, 120)
+                           << QPointF(380, 320) << QPointF(160, 320));
+    SCgNode *innerNode = scene.createSCgNode(QPointF(250, 220));
+    innerNode->setIdtfValue("inner_node");
+    SCgNode *outerNode = scene.createSCgNode(QPointF(80, 80));
+    outerNode->setIdtfValue("outer_node");
+
+    inner->setParentItem(outer);
+    innerNode->setParentItem(inner);
+    outerNode->setParentItem(outer);
+
+    const QUuid outerUid = outer->uid();
+    const QUuid innerUid = inner->uid();
+    const QUuid innerNodeUid = innerNode->uid();
+    const QUuid outerNodeUid = outerNode->uid();
+    const QVector<QPointF> outerPoints = outer->scenePoints();
+    const QVector<QPointF> innerPoints = inner->scenePoints();
+
+    const QString text = Scs::Converter::generate(&scene);
+    CHECK(text.contains("kbe-contours-managed"),
+          "generated SCS must mark contour support");
+    CHECK(text.contains("<- kbe_contour;;") &&
+          text.contains("-> inner_node;;") &&
+          text.contains("-> outer_node;;"),
+          "generated SCS must contain contour membership");
+
+    const Scs::Document document = Scs::Converter::parse(text);
+    CHECK(document.contours.size() == 2,
+          "SCS must parse both contours");
+    CHECK(document.contourManaged,
+          "SCS must remember that contours are managed");
+
+    QUndoStack undo2;
+    SCgScene scene2(&undo2);
+    QString error;
+    CHECK(Scs::Converter::apply(&scene2, document, &error),
+          qPrintable(QString("contour SCS apply failed: %1").arg(error)));
+
+    SCgContour *outer2 = static_cast<SCgContour*>(
+        findObjectByUid(scene2, outerUid));
+    SCgContour *inner2 = static_cast<SCgContour*>(
+        findObjectByUid(scene2, innerUid));
+    SCgNode *innerNode2 = findNodeByIdtf(scene2, "inner_node");
+    SCgNode *outerNode2 = findNodeByIdtf(scene2, "outer_node");
+    Q_UNUSED(innerNodeUid);
+    Q_UNUSED(outerNodeUid);
+
+    CHECK(outer2 && inner2 && innerNode2 && outerNode2,
+          "contours and their children must survive an SCS round trip");
+    if (outer2 && inner2 && innerNode2 && outerNode2)
+    {
+        CHECK(inner2->parentItem() == outer2,
+              "nested contour must stay inside the outer contour");
+        CHECK(innerNode2->parentItem() == inner2,
+              "inner node must stay inside the inner contour");
+        CHECK(outerNode2->parentItem() == outer2,
+              "outer node must stay inside the outer contour");
+        CHECK(outer2->scenePoints() == outerPoints,
+              "outer contour geometry must be preserved");
+        CHECK(inner2->scenePoints() == innerPoints,
+              "inner contour geometry must be preserved");
+    }
+}
+
 static void testScsPreservesBuses()
 {
     QUndoStack undo;
@@ -670,6 +743,7 @@ int main(int argc, char *argv[])
     testIdentifiersCompatibleWithKbe04();
     testScsRoundTrip();
     testScsPreservesExistingLayout();
+    testScsPreservesContours();
     testScsPreservesBuses();
     testScsLevel4AndContent();
     testGwfRoundTripKeepsUid();

@@ -7,6 +7,8 @@
 #pragma once
 
 #include <QHash>
+#include <QPointF>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -36,15 +38,32 @@ struct PairSpec
     QString typeAlias;
 };
 
+/*! A contour represented as a structure node with membership edges. */
+struct ContourSpec
+{
+    QString key;
+    QString idtf;
+    QString uid;
+    QStringList children;
+    QVector<QPointF> points;
+    QString color;
+    QString colorBack;
+    bool hasPoints;
+};
+
 /*! Parsed SCS document. */
 struct Document
 {
     QVector<NodeSpec> nodes;
     QVector<PairSpec> pairs;
+    QVector<ContourSpec> contours;
     QStringList errors;
 
     QHash<QString, int> nodeIndex;
     QHash<QString, int> pairIndex;
+    QHash<QString, int> contourIndex;
+    QSet<QString> contourKeys;
+    bool contourManaged;
 };
 
 /*! SCS <-> SCg conversion. */

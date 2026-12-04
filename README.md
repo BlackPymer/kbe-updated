@@ -131,7 +131,7 @@ cmake --build build --parallel
 ./scripts/package_linux.sh
 ```
 
-Creates `dist/KBE-Studio-0.5.0-r14-linux-x86_64.zip` with the application, Qt
+Creates `dist/KBE-Studio-0.5.0-r15-linux-x86_64.zip` with the application, Qt
 libraries/plugins and a `run-kbe.sh` launcher. Recipient platform: **Linux
 x86_64, Ubuntu 24.04+** (the binary is built against glibc 2.39). They only
 need to unzip and run:
@@ -144,15 +144,15 @@ chmod +x run-kbe.sh
 ### Portable Windows package
 
 The Windows CI job produces
-`dist/KBE-Studio-0.5.0-r14-windows-x86_64.zip` (MSYS2 UCRT64, Qt 5.15). Unzip
+`dist/KBE-Studio-0.5.0-r15-windows-x86_64.zip` (MSYS2 UCRT64, Qt 5.15). Unzip
 and run `kbe.exe`; the archive bundles Qt, the platform/image plugins and the
 MinGW runtime, so no separate Qt or MSYS2 installation is needed. The SCS
 plugin is not included in the Windows build.
 
 ### Portable macOS package
 
-The macOS CI job produces `KBE-Studio-0.5.0-r14-macos-arm64.zip` and
-`KBE-Studio-0.5.0-r14-macos-x86_64.zip`. Unzip and open `KBE Studio.app`;
+The macOS CI job produces `KBE-Studio-0.5.0-r15-macos-arm64.zip` and
+`KBE-Studio-0.5.0-r15-macos-x86_64.zip`. Unzip and open `KBE Studio.app`;
 Qt frameworks and plugins are bundled with `macdeployqt`. The app is ad-hoc
 signed. If Gatekeeper quarantines the download, use right-click → Open or
 `xattr -dr com.apple.quarantine "KBE Studio.app"`.
@@ -180,7 +180,9 @@ Every SCg document can be edited together with its SCS source:
 - a project saves `<name>.gwf` and `<name>.scs` together;
 - opening either file imports the same project, including legacy GWFs without
   a sidecar;
-- `File → New` offers **SCG + SCS project (two files)**.
+- `File → New` offers **SCG + SCS project (two files)**;
+- contours, nested contours and their geometry are represented in SCS using
+  `kbe_contour` membership plus a small metadata comment.
 
 See `docs/SCS.md` for the supported SCS subset and limitations.
 

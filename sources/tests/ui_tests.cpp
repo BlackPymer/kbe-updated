@@ -11,7 +11,9 @@
 #include "scgnode.h"
 #include "scgpair.h"
 #include "scgbus.h"
+#include "scgcontour.h"
 #include "scgpointgraphicsitem.h"
+#include "gwf/gwffilewriter.h"
 
 #include <QApplication>
 #include <QDir>
@@ -21,6 +23,7 @@
 #include <QJsonObject>
 #include <QPlainTextEdit>
 #include <QTemporaryDir>
+#include <QUndoStack>
 #include <QTest>
 #include <QTimer>
 
@@ -156,6 +159,74 @@ static void testScsOldGwfImport()
               "legacy GWF arrows must survive the SCS round trip");
         CHECK(countObjects(scene, SCgBus::Type) == 1,
               "legacy GWF buses must survive the SCS round trip");
+    }
+    reopened.close();
+}
+
+static void testScsContourProject()
+{
+    QTemporaryDir dir;
+    CHECK(dir.isValid(), "contour project directory must be available");
+
+    // Produce a real GWF file with nested contours and children.
+    QUndoStack undo;
+    SCgScene sourceScene(&undo);
+    SCgContour *outer = sourceScene.createSCgContour(
+        QVector<QPointF>() << QPointF(20, 20) << QPointF(520, 20)
+                           << QPointF(520, 420) << QPointF(20, 420));
+    SCgContour *inner = sourceScene.createSCgContour(
+        QVector<QPointF>() << QPointF(160, 120) << QPointF(380, 120)
+                           << QPointF(380, 320) << QPointF(160, 320));
+    SCgNode *innerNode = sourceScene.createSCgNode(QPointF(250, 220));
+    innerNode->setIdtfValue("inner_node");
+    SCgNode *outerNode = sourceScene.createSCgNode(QPointF(80, 80));
+    outerNode->setIdtfValue("outer_node");
+    inner->setParentItem(outer);
+    innerNode->setParentItem(inner);
+    outerNode->setParentItem(outer);
+
+    const QString sourceGwf = dir.filePath("contours.gwf");
+    GWFFileWriter writer;
+    CHECK(writer.save(sourceGwf, &sourceScene), "contour GWF must save");
+
+    SCgWindow window("contour-project");
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(1100, 720);
+    window.show();
+    CHECK(window.loadFromFile(sourceGwf), "contour GWF must load");
+    CHECK(!static_cast<EditorInterface*>(&window)->isSaved(),
+          "GWF without an SCS sidecar must be marked for saving");
+
+    const QString projectGwf = dir.filePath("contours-project.gwf");
+    const QString projectScs = dir.filePath("contours-project.scs");
+    CHECK(window.saveToFile(projectGwf),
+          "contour project must save both files");
+    CHECK(QFile::exists(projectGwf) && QFile::exists(projectScs),
+          "contour project must create GWF and SCS");
+
+    QFile scs(projectScs);
+    CHECK(scs.open(QIODevice::ReadOnly | QIODevice::Text),
+          "contour SCS must be readable");
+    const QString scsText = QString::fromUtf8(scs.readAll());
+    CHECK(scsText.contains("kbe_contour") &&
+          scsText.contains("inner_node") &&
+          scsText.contains("outer_node"),
+          "SCS must represent contours and their membership");
+    window.close();
+
+    SCgWindow reopened("contour-project-reopen");
+    reopened.setAttribute(Qt::WA_DeleteOnClose, false);
+    reopened.resize(1100, 720);
+    reopened.show();
+    CHECK(reopened.loadFromFile(projectScs),
+          "contour SCS must import back into the graph");
+    SCgScene *scene = reopened.findChild<SCgScene*>();
+    if (scene)
+    {
+        CHECK(countObjects(scene, SCgContour::Type) == 2,
+              "both contours must survive the project round trip");
+        CHECK(countObjects(scene, SCgNode::Type) == 2,
+              "both contour children must survive the project round trip");
     }
     reopened.close();
 }
@@ -328,6 +399,7 @@ int main(int argc, char *argv[])
 
     testScsProject();
     testScsOldGwfImport();
+    testScsContourProject();
 
     // Visual regression helper: drag a node and capture the canvas when
     // KBE_UI_DRAG_SHOT is set (used to check for paint trails).

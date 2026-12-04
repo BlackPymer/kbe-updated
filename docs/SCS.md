@@ -53,14 +53,40 @@ The converter understands the practical part of SCS used by graph editors:
 - type keynodes (`sc_node_class`, `sc_node_material`, `sc_node_struct`,
   `sc_node_tuple`, `sc_node_abstract`, `sc_node_role_relation`, ...).
 
+## Contours
+
+SCg contours are represented as structure-like elements with membership
+edges:
+
+```text
+kbe_contour_1a2b3c4d <- kbe_contour;;
+kbe_contour_1a2b3c4d -> child_node;;
+kbe_contour_1a2b3c4d -> another_child;;
+```
+
+`kbe_contour` is a KBE extension keynode; other SCS tools can treat it as an
+ordinary type node.  The generator also emits two comments before each
+contour:
+
+```text
+// kbe-contours-managed
+// kbe-contour <id> points=x,y;x,y;... color=#aarrggbb back=#aarrggbb uid=<uuid>
+```
+
+The comments preserve the exact contour geometry, colours and stable UUID;
+nested contours and their parent/child relations survive a round trip.  The
+`kbe-contours-managed` marker lets KBE remove contours deleted from the SCS
+text; an external SCS without the marker leaves existing contours alone.
+
+Buses still have no direct SCS syntax: their arrows are emitted through the
+owner node and mapped back to the original bus when the project is round-tripped.
+
 Advanced SCS constructs (nested `(* ... *)` internal sentences, `[* ... *]`
 structures, `{ ... }` set aliases and arbitrary numeric content syntax) are
 not required for the graph round trip and may be normalised or ignored.
 
 ## Limitations
 
-- SCS has no direct representation for SCg contours and buses; those objects
-  stay in the GWF and are not serialized into the SCS text.
 - Pair identifiers are not emitted by the generator; pair endpoints/type are
   preserved.
 - Large graphs regenerate the whole text; this is intentional and keeps the

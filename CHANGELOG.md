@@ -1,5 +1,16 @@
 # Changelog — KBE Studio fork
 
+## r15 — contour round-trip in SCS
+
+### Added
+
+* Contours (including nested contours) are now part of the SCS text:
+  `kbe_contour` structure declarations plus membership edges.
+* Contour geometry, colours, stable UUIDs and parent/child nesting are
+  preserved through a `// kbe-contour ...` metadata comment.
+* Regression tests for contour SCG → SCS → SCG round trips and for a real
+  contour GWF saved as a paired `.gwf`/`.scs` project.
+
 ## r14 — SCS + SCG projects
 
 ### Added
@@ -12,6 +23,9 @@
 * `File → New → SCG + SCS project (two files)`.
 * Import of legacy GWF files into SCS and back, including bus arrows (mapped
   through their owner node) and preservation of contours/buses in the GWF.
+* Contours are represented in SCS as `kbe_contour` structures with membership
+  edges; geometry, colours, nesting and stable UUIDs are preserved through a
+  metadata comment.
 * Converter unit tests and a UI test covering SCS editing, paired save/load,
   legacy GWF import, panel visibility and bus round trips.
 
