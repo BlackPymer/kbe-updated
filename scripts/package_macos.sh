@@ -118,7 +118,7 @@ collect_deps() {
     local queue=() seen=() binary dep base src
     while IFS= read -r binary; do
         queue+=("$binary")
-    done < <(find "$APP/Contents" -type f -perm -111 -print)
+    done < <(find "$APP/Contents" -type f -print)
 
     local index=0
     while [ "$index" -lt "${#queue[@]}" ]; do
@@ -139,8 +139,11 @@ collect_deps() {
             if [ ! -e "$APP/Contents/Frameworks/$base" ]; then
                 src="$(find_homebrew_lib "$base" || true)"
                 if [ -n "$src" ]; then
-                    cp "$src" "$APP/Contents/Frameworks/$base"
+                    echo "Bundling macOS dependency: $base"
+                    cp -L "$src" "$APP/Contents/Frameworks/$base"
                     queue+=("$APP/Contents/Frameworks/$base")
+                else
+                    echo "warning: cannot locate macOS dependency $base" >&2
                 fi
             fi
 
@@ -149,7 +152,7 @@ collect_deps() {
                     install_name_tool -change "$dep" "@rpath/$base" "$binary"
                     ;;
             esac
-        done < <(otool -L "$binary" | tail -n +2 | awk '{print $1}')
+        done < <(otool -L "$binary" 2>/dev/null | tail -n +2 | awk '{print $1}')
     done
 }
 
