@@ -10,12 +10,17 @@
 #include "scgscene.h"
 #include "scgnode.h"
 #include "scgpair.h"
+#include "scgbus.h"
 #include "scgpointgraphicsitem.h"
 
 #include <QApplication>
+#include <QDir>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPlainTextEdit>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 
@@ -102,6 +107,143 @@ static QByteArray oneNodeState()
     return QJsonDocument(root).toJson(QJsonDocument::Compact);
 }
 
+static int countObjects(SCgScene *scene, int type)
+{
+    int count = 0;
+    if (!scene)
+        return 0;
+    for (QGraphicsItem *item : scene->items())
+        if (item->type() == type)
+            ++count;
+    return count;
+}
+
+static void testScsOldGwfImport()
+{
+    const QString source = QDir(QCoreApplication::applicationDirPath())
+            .absoluteFilePath(QStringLiteral("../../example/ru/space/sun_system.gwf"));
+    if (!QFile::exists(source))
+        return; // portable test runs from a source checkout
+
+    QTemporaryDir dir;
+    SCgWindow window("scs-old-gwf");
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(1100, 720);
+    window.show();
+
+    CHECK(window.loadFromFile(source), "legacy GWF must load");
+    const QString gwf = dir.filePath("legacy.gwf");
+    const QString scs = dir.filePath("legacy.scs");
+    CHECK(window.saveToFile(gwf), "legacy GWF must save as a project");
+    CHECK(QFile::exists(scs), "legacy GWF must get a paired SCS file");
+    window.close();
+
+    SCgWindow reopened("scs-old-gwf-reopen");
+    reopened.setAttribute(Qt::WA_DeleteOnClose, false);
+    reopened.resize(1100, 720);
+    reopened.show();
+    CHECK(reopened.loadFromFile(scs), "the generated SCS must open as a project");
+    SCgScene *scene = reopened.findChild<SCgScene*>();
+    if (scene)
+    {
+        CHECK(countObjects(scene, SCgNode::Type) == 9,
+              "legacy GWF nodes must survive the SCS round trip");
+        CHECK(countObjects(scene, SCgPair::Type) == 8,
+              "legacy GWF arrows must survive the SCS round trip");
+        CHECK(countObjects(scene, SCgBus::Type) == 1,
+              "legacy GWF buses must survive the SCS round trip");
+    }
+    reopened.close();
+}
+
+static void testScsProject()
+{
+    QTemporaryDir dir;
+    CHECK(dir.isValid(), "temporary project directory must be available");
+
+    SCgWindow window("scs-project");
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(1100, 720);
+    window.show();
+
+    CHECK(window.isScsPanelVisible(), "SCS panel must be visible by default");
+    window.setScsPanelVisible(false);
+    CHECK(!window.isScsPanelVisible(), "SCS panel must be hideable");
+    window.setScsPanelVisible(true);
+    CHECK(window.isScsPanelVisible(), "SCS panel must be showable again");
+
+    QPlainTextEdit *editor = window.findChild<QPlainTextEdit*>("scsEditor");
+    CHECK(editor != 0, "SCS panel must be present in the SCg editor");
+    if (!editor)
+        return;
+
+    editor->setPlainText(QStringLiteral(
+        "one -> two;;\n"
+        "two -> [linked];;\n"
+        "one <- sc_node_class;;\n"));
+    QTest::qWait(650);
+
+    SCgScene *scene = window.findChild<SCgScene*>();
+    CHECK(scene != 0, "SCS panel must be connected to the scene");
+    if (scene)
+    {
+        CHECK(countObjects(scene, SCgNode::Type) == 3,
+              "SCS text must create three nodes");
+        CHECK(countObjects(scene, SCgPair::Type) == 2,
+              "SCS text must create two edges");
+    }
+
+    const QString gwfPath = dir.filePath("project.gwf");
+    const QString scsPath = dir.filePath("project.scs");
+    CHECK(window.saveToFile(gwfPath), "project must save");
+    CHECK(QFile::exists(gwfPath), "project must create the GWF file");
+    CHECK(QFile::exists(scsPath), "project must create the paired SCS file");
+
+    QFile scs(scsPath);
+    CHECK(scs.open(QIODevice::ReadOnly | QIODevice::Text),
+          "saved SCS must be readable");
+    const QString scsText = QString::fromUtf8(scs.readAll());
+    CHECK(scsText.contains("one -> two;;"),
+          "saved SCS must keep the graph source");
+
+    SCgWindow loaded("scs-project-load");
+    loaded.setAttribute(Qt::WA_DeleteOnClose, false);
+    loaded.resize(1100, 720);
+    loaded.show();
+    CHECK(loaded.loadFromFile(scsPath),
+          "opening the SCS side must import the project");
+    SCgScene *loadedScene = loaded.findChild<SCgScene*>();
+    if (loadedScene)
+    {
+        CHECK(countObjects(loadedScene, SCgNode::Type) == 3,
+              "SCS import must restore all nodes");
+        CHECK(countObjects(loadedScene, SCgPair::Type) == 2,
+              "SCS import must restore all edges");
+    }
+    loaded.close();
+    window.close();
+
+    // A graph created/loaded without a sidecar must generate one on save.
+    SCgWindow graphWindow("scs-graph");
+    graphWindow.setAttribute(Qt::WA_DeleteOnClose, false);
+    graphWindow.resize(1100, 720);
+    graphWindow.show();
+    CHECK(graphWindow.deserializeDocument(twoNodePairState()),
+          "graph must load for SCS export");
+    QTest::qWait(100);
+    QPlainTextEdit *graphEditor =
+            graphWindow.findChild<QPlainTextEdit*>("scsEditor");
+    CHECK(graphEditor && graphEditor->toPlainText().contains("A -> B;;"),
+          "graph edits must be converted to SCS");
+
+    const QString graphGwf = dir.filePath("graph.gwf");
+    const QString graphScs = dir.filePath("graph.scs");
+    CHECK(graphWindow.saveToFile(graphGwf), "graph must save");
+    CHECK(QFile::exists(graphScs),
+          "saving a GWF must create its paired SCS file");
+    graphWindow.close();
+}
+
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
@@ -179,6 +321,9 @@ int main(int argc, char *argv[])
     window._setObserver(0);
 
     window.close();
+
+    testScsProject();
+    testScsOldGwfImport();
 
     // Visual regression helper: drag a node and capture the canvas when
     // KBE_UI_DRAG_SHOT is set (used to check for paint trails).

@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
 VERSION="0.5.0"
-REVISION="r13"
+REVISION="r14"
 ARCH="${MACOS_ARCH:-$(uname -m)}"
 case "$ARCH" in
     arm64|aarch64) ARCH="arm64" ;;
@@ -162,6 +162,7 @@ cp "$ROOT/tools/kbe_mcp.py" "$DIST/tools/kbe_mcp.py"
 cp "$ROOT/tools/kbe_update.py" "$DIST/tools/kbe_update.py"
 cp "$ROOT/docs/MCP.md" "$DIST/docs/MCP.md"
 cp "$ROOT/docs/UPDATE.md" "$DIST/docs/UPDATE.md"
+cp "$ROOT/docs/SCS.md" "$DIST/docs/SCS.md"
 cp "$ROOT/docs/COLLABORATION.md" "$DIST/docs/COLLABORATION.md"
 cp "$ROOT/example/ru/space/"*.gwf "$DIST/example/ru/space/"
 
@@ -216,6 +217,11 @@ Live-сессии:
   3. Дайте коллеге ссылку http://<IP>:47654/join?code=XXXXXX.
   4. Для интернета используйте Tailscale/VPN или проброс TCP 47654.
      Сторонние облачные серверы не используются.
+
+SCS + SCG:
+  File → New → "SCG + SCS project (two files)".
+  Панель SCS справа включается кнопкой SCS / View → SCS code panel
+  (Ctrl+Shift+S). Проект сохраняет рядом name.gwf и name.scs.
 
 Автообновление:
   ./update.sh --check   — проверить новую сборку

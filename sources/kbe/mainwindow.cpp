@@ -49,6 +49,7 @@
 #include <QClipboard>
 #include <QUrlQuery>
 #include <QScreen>
+#include <QSignalBlocker>
 
 MainWindow* MainWindow::mInstance = 0;
 
@@ -74,6 +75,7 @@ MainWindow::MainWindow(QWidget *parent)
     , mStatusTheme(0)
     , mStatusCollab(0)
     , mThemeAction(0)
+    , mScsPanelAction(0)
 {
     ui->setupUi(this);
 
@@ -383,6 +385,14 @@ void MainWindow::createModernMenus()
                                          : tr("Canvas grid disabled"), 2500);
     });
 
+    mScsPanelAction = viewMenu->addAction(tr("SCS code panel"));
+    mScsPanelAction->setCheckable(true);
+    mScsPanelAction->setChecked(true);
+    connect(mScsPanelAction, &QAction::toggled, this, [this](bool visible) {
+        if (EditorInterface *editor = activeChild())
+            editor->setScsPanelVisible(visible);
+    });
+
     viewMenu->addSeparator();
     QAction *settingsAction = viewMenu->addAction(tr("Appearance & settings…"));
     connect(settingsAction, &QAction::triggered, this, &MainWindow::onViewSettings);
@@ -650,6 +660,13 @@ void MainWindow::onUpdateMenu()
     ui->actionClose->setEnabled(subWindow != 0);
     ui->actionClose_All->setEnabled(subWindow != 0);
     ui->actionClose_Others->setEnabled(mTabWidget->subWindowList().size() > 1);
+
+    if (mScsPanelAction)
+    {
+        const QSignalBlocker blocker(mScsPanelAction);
+        mScsPanelAction->setEnabled(subWindow != 0);
+        mScsPanelAction->setChecked(subWindow && subWindow->isScsPanelVisible());
+    }
 }
 
 void MainWindow::updateRecentFileActions()
@@ -797,7 +814,16 @@ void MainWindow::load(QString fileName)
     const QString ext = fi.suffix().toLower();
     if(PluginManager::instance()->getSupportedFilesExt().contains(ext))
     {
-        EditorInterface* childWindow = createSubWindowByExt(ext);
+        // A .scs file is a project source paired with a .gwf graph: open it in
+        // the SCg editor (which imports SCS), not in the standalone SCS text
+        // editor.  The latter remains available through New -> SCS text.
+        EditorInterface* childWindow = 0;
+        if (ext == QLatin1String("scs") &&
+            PluginManager::instance()->getEditorFactoriesByType().contains("scg"))
+            childWindow = createSubWindowByType("scg");
+        else
+            childWindow = createSubWindowByExt(ext);
+
         if (!childWindow)
         {
             QMessageBox::warning(this, qAppName(), tr("Can't create editor for \"%1\"").arg(ext));
@@ -831,8 +857,17 @@ bool MainWindow::saveWindow(EditorInterface* window, QString& name, const QStrin
 
         if(PluginManager::instance()->getSupportedFilesExt().contains(ext))
         {
-            if (!name.endsWith("." + ext))
-                name += "." + ext;
+            const QFileInfo info(name);
+            if (info.suffix().compare(ext, Qt::CaseInsensitive) != 0)
+            {
+                // Selecting the SCS filter for "project.gwf" should produce
+                // "project.scs", not "project.gwf.scs".
+                if (info.suffix().compare("gwf", Qt::CaseInsensitive) == 0 ||
+                    info.suffix().compare("scs", Qt::CaseInsensitive) == 0)
+                    name = info.dir().filePath(info.completeBaseName() + "." + ext);
+                else
+                    name += "." + ext;
+            }
 
             retVal = window->saveToFile(name);
         } else

@@ -140,7 +140,7 @@ jobs:
           set -euo pipefail
           VERSION="0.5.0"
           REVISION="$(sed -n 's/.*BUILD_REVISION "\([^"]*\)".*/\1/p' sources/kbe/version.h)"
-          [ -n "$REVISION" ] || REVISION="r13"
+          [ -n "$REVISION" ] || REVISION="r14"
           NAME="KBE-Studio-${VERSION}-${REVISION}-windows-x86_64"
           DIST="dist/$NAME"
 
@@ -156,6 +156,7 @@ jobs:
           cp tools/kbe_update.py "$DIST/tools/"
           cp docs/MCP.md "$DIST/docs/"
           cp docs/UPDATE.md "$DIST/docs/"
+          cp docs/SCS.md "$DIST/docs/"
           cp docs/COLLABORATION.md "$DIST/docs/"
           cp -r example/ru/space/. "$DIST/example/ru/space/"
 
@@ -265,6 +266,11 @@ jobs:
                или подключитесь сами через Join.
             4. Для интернета используйте Tailscale/VPN или проброс TCP 47654.
                Сторонние облачные серверы не используются.
+
+          SCS + SCG:
+            File → New → "SCG + SCS project (two files)".
+            Панель SCS справа включается кнопкой SCS / View → SCS code panel
+            (Ctrl+Shift+S). Проект сохраняет рядом name.gwf и name.scs.
 
           Автообновление:
             update.cmd --check   — проверить, есть ли новая сборка
@@ -513,7 +519,7 @@ jobs:
 
       # Keep the rolling "latest" release free of obsolete builds: delete
       # assets whose names are not part of this run (for example r7 after
-      # the revision moved to r13).
+      # the revision moved to r14).
       - name: Prune stale assets from the rolling release
         if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
         env:
@@ -549,6 +555,7 @@ jobs:
             - Linux x86_64: Ubuntu 24.04+, glibc 2.39, X11/Wayland — run `./run-kbe.sh`
             - Windows x86_64: MinGW build — run `kbe.exe`
             - macOS arm64 / x86_64: open `KBE Studio.app`
+            - SCS + SCG: `File → New → SCG + SCS project`; paired `.gwf`/`.scs`
             - Auto-update: `./update.sh` / `update.cmd` (Python 3.8+)
             - SHA256 checksums are published next to each archive
             - Live collaboration works between Linux and Windows hosts/guests

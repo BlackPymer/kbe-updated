@@ -28,6 +28,12 @@ SCgCommandObjectDelete::~SCgCommandObjectDelete()
 
 void SCgCommandObjectDelete::redo()
 {
+    // A node deletion cascades to incident arrows.  When several selected
+    // objects are deleted as one batch, a later command may refer to an
+    // object already removed by an earlier one.
+    if (!mObject || mObject->isDead())
+        return;
+
     mDelList.clear();
     mParents.clear();
 

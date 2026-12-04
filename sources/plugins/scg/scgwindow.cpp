@@ -30,6 +30,15 @@
 #include <QUuid>
 #include <QImage>
 #include <QPainter>
+#include <QSplitter>
+#include <QFile>
+#include <QFileInfo>
+#include <QDir>
+#include <QTextStream>
+#include <QSignalBlocker>
+
+#include "scs/scspanel.h"
+#include "scs/scsconverter.h"
 
 #include "scglayoutmanager.h"
 #include "arrangers/scgarrangervertical.h"
@@ -78,6 +87,11 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     , mMinimap(0)
     , mUndoView(0)
     , mFindWidget(0)
+    , mScsPanel(0)
+    , mSplitter(0)
+    , mActionScsPanel(0)
+    , mUpdatingScs(false)
+    , mScsDirty(false)
     , mStatusBarWidget(0)
     , mStatusMode(0)
     , mStatusStats(0)
@@ -121,10 +135,22 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     statusLayout->addStretch(1);
     statusLayout->addWidget(mStatusZoom);
 
+    mScsPanel = new SCgScsPanel(this);
+    mSplitter = new QSplitter(Qt::Horizontal, this);
+    mSplitter->setObjectName(QStringLiteral("scgScsSplitter"));
+    mSplitter->setChildrenCollapsible(false);
+    mSplitter->addWidget(mView);
+    mSplitter->addWidget(mScsPanel);
+    mSplitter->setStretchFactor(0, 3);
+    mSplitter->setStretchFactor(1, 2);
+    mSplitter->setSizes(QList<int>() << 760 << 420);
+    connect(mScsPanel, &SCgScsPanel::textEdited,
+            this, &SCgWindow::onScsTextEdited);
+
     QVBoxLayout *layout = new QVBoxLayout;
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addWidget(mView, 1);
+    layout->addWidget(mSplitter, 1);
     layout->addWidget(mStatusBarWidget);
     layout->addWidget(mFindWidget);
 
@@ -142,7 +168,12 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     // second, third, ... command while the document is already dirty.
     connect(mUndoStack, &QUndoStack::indexChanged, this, [this](int) {
         updateStatusBar();
-        emitEvent(EditorObserverInterface::ContentChanged);
+        if (!mUpdatingScs)
+        {
+            mScsDirty = true;
+            regenerateScsFromGraph();
+            emitEvent(EditorObserverInterface::ContentChanged);
+        }
     });
 
     /////////////////////////////////////////////////
@@ -193,6 +224,15 @@ void SCgWindow::createActions()
     mActionFind->setIcon(QIcon::fromTheme("edit-find", findIcon("edit-find.png")));
     this->addAction(mActionFind);
     connect(mActionFind, SIGNAL(triggered()), this, SLOT(showTextSearch()));
+
+    mActionScsPanel = new QAction(tr("SCS code panel"), this);
+    mActionScsPanel->setCheckable(true);
+    mActionScsPanel->setChecked(true);
+    mActionScsPanel->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")));
+    mActionScsPanel->setToolTip(tr("Show/hide the SCS source of this graph"));
+    connect(mActionScsPanel, &QAction::toggled,
+            this, &SCgWindow::onToggleScsPanel);
+    this->addAction(mActionScsPanel);
 
     mActionUndo = mUndoStack->createUndoAction(this, tr("Undo"));//new QAction(tr("Undo"),this);
     mActionUndo->setEnabled(false);
@@ -370,6 +410,8 @@ void SCgWindow::createToolBar()
     mToolBar->addAction(action);
     connect(action, SIGNAL(triggered()), this, SLOT(onExportImage()));
 
+    mToolBar->addAction(mActionScsPanel);
+
     //
     mToolBar->addSeparator();
     //
@@ -448,36 +490,213 @@ QIcon SCgWindow::icon() const
     return findIcon("mime_type.png");
 }
 
+bool SCgWindow::isScsPanelVisible() const
+{
+    return mScsPanel && !mScsPanel->isHidden();
+}
+
+void SCgWindow::setScsPanelVisible(bool visible)
+{
+    if (!mScsPanel)
+        return;
+
+    mScsPanel->setVisible(visible);
+    if (mActionScsPanel && mActionScsPanel->isChecked() != visible)
+    {
+        const QSignalBlocker blocker(mActionScsPanel);
+        mActionScsPanel->setChecked(visible);
+    }
+
+    if (visible && mSplitter)
+    {
+        QList<int> sizes = mSplitter->sizes();
+        if (sizes.size() == 2 && sizes.at(1) == 0)
+        {
+            const int total = qMax(1, sizes.at(0));
+            mSplitter->setSizes(QList<int>() << total * 3 / 5 << total * 2 / 5);
+        }
+    }
+}
+
+void SCgWindow::onToggleScsPanel(bool visible)
+{
+    setScsPanelVisible(visible);
+}
+
+void SCgWindow::regenerateScsFromGraph()
+{
+    if (!mScsPanel || mUpdatingScs)
+        return;
+
+    mUpdatingScs = true;
+    mScsPanel->setText(Scs::Converter::generate(mScene));
+    mScsPanel->setStatus(tr("generated from the graph"));
+    mUpdatingScs = false;
+}
+
+void SCgWindow::onScsTextEdited(const QString &text)
+{
+    if (mUpdatingScs || !mScsPanel)
+        return;
+
+    const Scs::Document document = Scs::Converter::parse(text);
+    if (!document.errors.isEmpty())
+    {
+        mScsPanel->setError(tr("SCS error: %1").arg(document.errors.first()));
+        return;
+    }
+
+    mUpdatingScs = true;
+    QString error;
+    const bool applied = Scs::Converter::apply(mScene, document, &error);
+    mUndoStack->clear();
+    mUpdatingScs = false;
+
+    if (!applied)
+    {
+        mScsPanel->setError(tr("SCS apply failed: %1").arg(error));
+        return;
+    }
+
+    mScsDirty = true;
+    setWindowModified(true);
+    mScsPanel->setStatus(tr("synced from SCS"));
+    emitEvent(EditorObserverInterface::ContentChanged);
+}
+
+bool SCgWindow::loadScsSidecar(const QString &scsPath, bool applyToGraph)
+{
+    QFile file(scsPath);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+
+    const QString text = QString::fromUtf8(file.readAll());
+    mScsFilePath = scsPath;
+
+    if (applyToGraph)
+    {
+        const Scs::Document document = Scs::Converter::parse(text);
+        if (!document.errors.isEmpty())
+        {
+            mScsPanel->setText(text);
+            mScsPanel->setError(tr("SCS error: %1").arg(document.errors.first()));
+            return false;
+        }
+
+        mUpdatingScs = true;
+        QString error;
+        const bool applied = Scs::Converter::apply(mScene, document, &error);
+        mUndoStack->clear();
+        mUpdatingScs = false;
+        if (!applied)
+        {
+            mScsPanel->setText(text);
+            mScsPanel->setError(tr("SCS apply failed: %1").arg(error));
+            return false;
+        }
+    }
+
+    mScsPanel->setText(text);
+    mScsPanel->setStatus(tr("paired with %1").arg(QFileInfo(scsPath).fileName()));
+    return true;
+}
+
+bool SCgWindow::saveScsSidecar(const QString &scsPath)
+{
+    if (scsPath.isEmpty())
+        return false;
+
+    QString text = mScsPanel ? mScsPanel->text() : QString();
+    if (text.trimmed().isEmpty() && mScene)
+        text = Scs::Converter::generate(mScene);
+
+    QFile file(scsPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return false;
+
+    QTextStream stream(&file);
+    stream.setCodec("UTF-8");
+    stream << text;
+    bool ok = stream.status() == QTextStream::Ok;
+    file.close();
+    if (ok)
+        mScsFilePath = scsPath;
+    return ok;
+}
+
 bool SCgWindow::loadFromFile(const QString &fileName)
 {
-    GWFFileLoader loader;
+    const QFileInfo info(fileName);
+    const QString ext = info.suffix().toLower();
+    const QString base = info.completeBaseName();
+    const QString gwfPath = ext == QLatin1String("scs")
+            ? info.dir().filePath(base + QStringLiteral(".gwf")) : fileName;
+    const QString scsPath = ext == QLatin1String("scs")
+            ? fileName : info.dir().filePath(base + QStringLiteral(".scs"));
 
-    if (loader.load(fileName, mView->scene()))
+    GWFFileLoader loader;
+    const bool haveGwf = QFile::exists(gwfPath);
+    if (haveGwf)
     {
-        mFileName = fileName;
-        setWindowTitle(mFileName + QStringLiteral("[*]"));
-        setWindowModified(false);
-        emitEvent(EditorObserverInterface::ContentLoaded);
-        return true;
-    }else
+        if (!loader.load(gwfPath, mView->scene()))
+            return false;
+    }
+    else if (ext != QLatin1String("scs"))
         return false;
+
+    mFileName = fileName;
+    mScsFilePath = scsPath;
+    setWindowTitle(mFileName + QStringLiteral("[*]"));
+
+    const bool haveScs = QFile::exists(scsPath);
+    bool scsLoaded = false;
+    if (haveScs)
+        scsLoaded = loadScsSidecar(scsPath, ext == QLatin1String("scs"));
+
+    if (!haveScs)
+    {
+        regenerateScsFromGraph();
+        if (ext == QLatin1String("gwf"))
+            mScsPanel->setStatus(tr("generated from the graph; Save creates the sidecar"));
+    }
+    else if (!scsLoaded && ext == QLatin1String("gwf"))
+    {
+        // Keep the user's text visible and report the parse error; the GWF
+        // remains the source of truth until the SCS is fixed.
+        mScsDirty = false;
+    }
+
+    mUndoStack->setClean();
+    setWindowModified(mScsDirty);
+    emitEvent(EditorObserverInterface::ContentLoaded);
+    return true;
 }
 
 bool SCgWindow::saveToFile(const QString &fileName)
 {
+    const QFileInfo info(fileName);
+    const QString ext = info.suffix().toLower();
+    const QString base = info.completeBaseName();
+    const QString gwfPath = ext == QLatin1String("scs")
+            ? info.dir().filePath(base + QStringLiteral(".gwf")) : fileName;
+    const QString scsPath = ext == QLatin1String("scs")
+            ? fileName : info.dir().filePath(base + QStringLiteral(".scs"));
+
     GWFFileWriter writer;
-
-    if (writer.save(fileName, mView->scene()))
-    {
-        mFileName = fileName;
-        setWindowTitle(mFileName + QStringLiteral("[*]"));
-        mUndoStack->setClean();
-        setWindowModified(false);
-        emitEvent(EditorObserverInterface::ContentSaved);
-
-        return true;
-    }else
+    if (!writer.save(gwfPath, mView->scene()))
         return false;
+
+    if (!saveScsSidecar(scsPath))
+        return false;
+
+    mFileName = fileName;
+    mScsFilePath = scsPath;
+    setWindowTitle(mFileName + QStringLiteral("[*]"));
+    mUndoStack->setClean();
+    mScsDirty = false;
+    setWindowModified(false);
+    emitEvent(EditorObserverInterface::ContentSaved);
+    return true;
 }
 
 void SCgWindow::applyTheme()
@@ -600,6 +819,9 @@ bool SCgWindow::deserializeDocument(const QByteArray &state)
     mView->setTransform(oldTransform);
     mView->centerOn(oldCenter);
     mUndoStack->setClean();
+    mScsDirty = true;
+    regenerateScsFromGraph();
+    setWindowModified(true);
     emitEvent(EditorObserverInterface::ContentChanged);
     return true;
 }
@@ -900,13 +1122,13 @@ QList<QWidget*> SCgWindow::widgetsForDocks()
 
 bool SCgWindow::isSaved() const
 {
-    return mUndoStack->isClean();
+    return mUndoStack->isClean() && !mScsDirty;
 }
 
 QStringList SCgWindow::supportedFormatsExt() const
 {
     QStringList res;
-    res << "gwf";
+    res << "gwf" << "scs";
     return res;
 }
 
@@ -919,6 +1141,8 @@ void SCgWindow::createMenu()
     mEditMenu->addAction(mActionRedo);
     mEditMenu->addSeparator()->setParent(mEditMenu);
     mEditMenu->addAction(mActionFind);
+    mEditMenu->addSeparator()->setParent(mEditMenu);
+    mEditMenu->addAction(mActionScsPanel);
 
     mEditMenu->addActions(mView->actions());
 
@@ -1009,6 +1233,40 @@ QStringList SCgWindowFactory::supportedFormatsExt()
 }
 
 QIcon SCgWindowFactory::icon() const
+{
+    return SCgWindow::findIcon("mime_type.png");
+}
+
+SCgProjectWindowFactory::SCgProjectWindowFactory(QObject *parent)
+    : QObject(parent)
+{
+}
+
+SCgProjectWindowFactory::~SCgProjectWindowFactory()
+{
+}
+
+const QString& SCgProjectWindowFactory::name() const
+{
+    static QString name = "scg+scs";
+    return name;
+}
+
+EditorInterface* SCgProjectWindowFactory::createInstance()
+{
+    SCgWindow *window = new SCgWindow("");
+    window->setScsPanelVisible(true);
+    return window;
+}
+
+QStringList SCgProjectWindowFactory::supportedFormatsExt()
+{
+    QStringList res;
+    res << "gwf" << "scs";
+    return res;
+}
+
+QIcon SCgProjectWindowFactory::icon() const
 {
     return SCgWindow::findIcon("mime_type.png");
 }

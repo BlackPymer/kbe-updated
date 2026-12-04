@@ -30,7 +30,15 @@ NewFileDialog::NewFileDialog(QWidget *parent) :
     for (it = factories.begin(); it != itEnd; ++it)
     {
         /// @todo add custom icon and tooltip support.
-        QListWidgetItem *itemToAdd = new QListWidgetItem((*it)->icon(), (*it)->name());
+        QString label = (*it)->name();
+        if (label == QLatin1String("scg"))
+            label = tr("SCG graph (GWF)");
+        else if (label == QLatin1String("scg+scs"))
+            label = tr("SCG + SCS project (two files)");
+        else if (label == QLatin1String("scs"))
+            label = tr("SCS text");
+
+        QListWidgetItem *itemToAdd = new QListWidgetItem((*it)->icon(), label);
         itemToAdd->setData(EditorTypeRole, (*it)->name());
         mAvailableTypesList->addItem(itemToAdd);
     }

@@ -15,10 +15,12 @@
 class SCgMinimap;
 class SCgView;
 class SCgUndoView;
+class SCgScsPanel;
 
 class QToolBar;
 class QLineEdit;
 class QLabel;
+class QSplitter;
 class SCgFindWidget;
 
 class SCgWindow : public QWidget,
@@ -55,6 +57,9 @@ public:
     void applyTheme();
     //! @copydoc EditorInterface::setGridVisible
     void setGridVisible(bool visible);
+    //! @copydoc EditorInterface::setScsPanelVisible
+    void setScsPanelVisible(bool visible);
+    bool isScsPanelVisible() const;
     //! @copydoc EditorInterface::exportToImage
     bool exportToImage(const QString &fileName);
 
@@ -142,6 +147,18 @@ private:
 
     //! Find widget
     SCgFindWidget *mFindWidget;
+
+    //! SCS source panel and splitter around the canvas
+    SCgScsPanel *mScsPanel;
+    QSplitter *mSplitter;
+    QAction *mActionScsPanel;
+
+    //! Paired .scs file (may not exist yet)
+    QString mScsFilePath;
+    //! Guards graph -> text updates while text -> graph is being applied
+    bool mUpdatingScs;
+    //! SCS text changed and has not been written yet
+    bool mScsDirty;
 
     //! Bottom status strip (mode / object count / zoom)
     QWidget *mStatusBarWidget;
@@ -232,6 +249,16 @@ private slots:
     //! Shows find widget
     void showTextSearch();
 
+    //! SCS editor finished a burst of typing.
+    void onScsTextEdited(const QString &text);
+    //! Graph changed: regenerate the SCS panel.
+    void regenerateScsFromGraph();
+    //! Toggle the SCS panel from the toolbar action.
+    void onToggleScsPanel(bool visible);
+    //! Load/save the paired .scs file.
+    bool loadScsSidecar(const QString &scsPath, bool applyToGraph);
+    bool saveScsSidecar(const QString &scsPath);
+
     /*!
      *Provides handling Cut menu event.
      */
@@ -276,4 +303,18 @@ public:
 
 };
 
+/*! Factory for a paired SCG + SCS project. */
+class SCgProjectWindowFactory : public QObject,
+        public EditorFactoryInterface
+{
+    Q_OBJECT
+    Q_INTERFACES(EditorFactoryInterface)
+public:
+    explicit SCgProjectWindowFactory(QObject *parent);
+    virtual ~SCgProjectWindowFactory();
 
+    const QString& name() const;
+    EditorInterface* createInstance();
+    QStringList supportedFormatsExt();
+    QIcon icon() const;
+};

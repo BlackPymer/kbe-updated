@@ -13,6 +13,7 @@
 #include "gwf/gwffileloader.h"
 #include "gwf/gwfobjectinforeader.h"
 #include "scgobjectsinfo.h"
+#include "scs/scsconverter.h"
 
 #include <QApplication>
 #include <QDomDocument>
@@ -335,6 +336,177 @@ static void testIdentifiersCompatibleWithKbe04()
           "right identifier position must survive the enum");
 }
 
+static SCgNode *findNodeByIdtf(SCgScene &scene, const QString &idtf)
+{
+    for (QGraphicsItem *item : scene.items())
+    {
+        if (item->type() != SCgNode::Type)
+            continue;
+        SCgNode *node = static_cast<SCgNode*>(item);
+        if (node->idtfValue() == idtf)
+            return node;
+    }
+    return 0;
+}
+
+static void testScsRoundTrip()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+
+    SCgNode *a = scene.createSCgNode(QPointF(240, 160));
+    a->setIdtfValue("alpha");
+    a->setTypeAlias("node/const/group");
+
+    SCgNode *b = scene.createSCgNode(QPointF(500, 160));
+    b->setIdtfValue("beta");
+    b->setTypeAlias("node/const/material");
+
+    SCgNode *c = scene.createSCgNode(QPointF(500, 360));
+    c->setIdtfValue("gamma");
+
+    SCgPair *ab = scene.createSCgPair(a, b, QVector<QPointF>());
+    ab->setTypeAlias("pair/const/pos/perm/orient/accessory");
+    SCgPair *bc = scene.createSCgPair(b, c, QVector<QPointF>());
+    bc->setTypeAlias("pair/const/neg/perm/orient/accessory");
+
+    const QString text = Scs::Converter::generate(&scene);
+    CHECK(text.contains("alpha <- sc_node_class;;"),
+          "SCS must encode class node types as type keynodes");
+    CHECK(text.contains("beta <- sc_node_material;;"),
+          "SCS must encode material node types");
+    CHECK(text.contains("alpha -> beta;;"), "SCS must encode positive arcs");
+    CHECK(text.contains("beta -|> gamma;;"), "SCS must encode negative arcs");
+
+    const Scs::Document document = Scs::Converter::parse(text);
+    CHECK(document.errors.isEmpty(), "generated SCS must parse without errors");
+
+    QUndoStack undo2;
+    SCgScene scene2(&undo2);
+    QString error;
+    CHECK(Scs::Converter::apply(&scene2, document, &error),
+          qPrintable(QString("SCS apply failed: %1").arg(error)));
+
+    SCgNode *a2 = findNodeByIdtf(scene2, "alpha");
+    SCgNode *b2 = findNodeByIdtf(scene2, "beta");
+    SCgNode *c2 = findNodeByIdtf(scene2, "gamma");
+    CHECK(a2 && b2 && c2, "all SCS nodes must be restored");
+    if (a2 && b2 && c2)
+    {
+        CHECK(a2->typeAlias() == "node/const/group",
+              "SCS must restore class node types");
+        CHECK(b2->typeAlias() == "node/const/material",
+              "SCS must restore material node types");
+    }
+
+    int pairs = 0;
+    for (QGraphicsItem *item : scene2.items())
+        if (item->type() == SCgPair::Type)
+            ++pairs;
+    CHECK(pairs == 2, "SCS must restore both edges");
+}
+
+static void testScsPreservesExistingLayout()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+    SCgNode *a = scene.createSCgNode(QPointF(42, 77));
+    a->setIdtfValue("layout_node");
+    SCgNode *b = scene.createSCgNode(QPointF(300, 200));
+    b->setIdtfValue("other_node");
+    scene.createSCgPair(a, b, QVector<QPointF>());
+
+    const QString text = Scs::Converter::generate(&scene);
+    const Scs::Document document = Scs::Converter::parse(text);
+    QString error;
+    CHECK(Scs::Converter::apply(&scene, document, &error),
+          qPrintable(QString("SCS re-apply failed: %1").arg(error)));
+
+    SCgNode *again = findNodeByIdtf(scene, "layout_node");
+    CHECK(again && pointsClose(again->pos(), QPointF(42, 77)),
+          "applying SCS must keep existing node positions");
+}
+
+static void testScsPreservesBuses()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+
+    SCgNode *owner = scene.createSCgNode(QPointF(80, 120));
+    owner->setIdtfValue("owner");
+    SCgNode *a = scene.createSCgNode(QPointF(320, 80));
+    a->setIdtfValue("target_a");
+    SCgNode *b = scene.createSCgNode(QPointF(320, 220));
+    b->setIdtfValue("target_b");
+
+    QVector<QPointF> busPoints;
+    busPoints << QPointF(80, 140) << QPointF(80, 260);
+    SCgBus *bus = scene.createSCgBus(busPoints, owner);
+    SCgPair *pa = scene.createSCgPair(bus, a, QVector<QPointF>());
+    SCgPair *pb = scene.createSCgPair(bus, b, QVector<QPointF>());
+    Q_UNUSED(pa);
+    Q_UNUSED(pb);
+
+    const QString text = Scs::Converter::generate(&scene);
+    CHECK(text.contains("owner -> target_a;;") &&
+          text.contains("owner -> target_b;;"),
+          "bus arrows must be represented from their owner node");
+
+    const Scs::Document document = Scs::Converter::parse(text);
+    QString error;
+    CHECK(Scs::Converter::apply(&scene, document, &error),
+          qPrintable(QString("bus SCS re-apply failed: %1").arg(error)));
+
+    int buses = 0, pairs = 0;
+    for (QGraphicsItem *item : scene.items())
+    {
+        if (item->type() == SCgBus::Type) ++buses;
+        else if (item->type() == SCgPair::Type) ++pairs;
+    }
+    CHECK(buses == 1, "SCS round-trip must keep the bus");
+    CHECK(pairs == 2, "SCS round-trip must keep both bus arrows");
+}
+
+static void testScsLevel4AndContent()
+{
+    const QString text = QStringLiteral(
+        "fruit -> apple;\n"
+        "  -> banana;;\n"
+        "apple -> [red apple];;\n"
+        "apple <- sc_node_material;;\n");
+
+    const Scs::Document document = Scs::Converter::parse(text);
+    CHECK(document.errors.isEmpty(), "level-4 SCS must parse");
+
+    QUndoStack undo;
+    SCgScene scene(&undo);
+    QString error;
+    CHECK(Scs::Converter::apply(&scene, document, &error),
+          qPrintable(QString("level-4 SCS apply failed: %1").arg(error)));
+
+    SCgNode *fruit = findNodeByIdtf(scene, "fruit");
+    SCgNode *apple = findNodeByIdtf(scene, "apple");
+    SCgNode *banana = findNodeByIdtf(scene, "banana");
+    CHECK(fruit && apple && banana, "level-4 continuation must create all nodes");
+    if (apple)
+        CHECK(apple->typeAlias() == "node/const/material",
+              "SCS type keynode must change the node type");
+
+    bool linkFound = false;
+    for (QGraphicsItem *item : scene.items())
+    {
+        if (item->type() != SCgNode::Type)
+            continue;
+        SCgNode *node = static_cast<SCgNode*>(item);
+        SCgContent::ContInfo info;
+        node->contentInfo(info);
+        if (info.type != SCgContent::Empty &&
+            info.data.toString().contains("red apple"))
+            linkFound = true;
+    }
+    CHECK(linkFound, "SCS [text] must create a node with content");
+}
+
 static void testDeletingNodeDoesNotDeleteNeighbours()
 {
     QUndoStack undo;
@@ -496,6 +668,10 @@ int main(int argc, char *argv[])
     testSerializationRoundTrip();
     testSerializationPreservesContourContents();
     testIdentifiersCompatibleWithKbe04();
+    testScsRoundTrip();
+    testScsPreservesExistingLayout();
+    testScsPreservesBuses();
+    testScsLevel4AndContent();
     testGwfRoundTripKeepsUid();
     testUndoRedoDoesNotDoubleDelete();
 

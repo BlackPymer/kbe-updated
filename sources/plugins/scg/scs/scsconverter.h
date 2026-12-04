@@ -1,0 +1,76 @@
+/*
+ * This source file is part of an OSTIS project. For the latest info, see http://ostis.net
+ * Distributed under the MIT License
+ * (See accompanying file COPYING.MIT or copy at http://opensource.org/licenses/MIT)
+ */
+
+#pragma once
+
+#include <QHash>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+class SCgScene;
+
+namespace Scs {
+
+/*! A node in the text representation. */
+struct NodeSpec
+{
+    QString key;         //!< unique key inside the document (idtf or generated)
+    QString idtf;        //!< identifier written to SCg (may be empty)
+    QString typeAlias;   //!< SCg node type alias
+    QString content;     //!< link/string content
+    QString mimeType;
+    int contentType;     //!< SCgContent::ContType
+    bool hasContent;
+};
+
+/*! An edge in the text representation. */
+struct PairSpec
+{
+    QString key;
+    QString beginKey;
+    QString endKey;
+    QString typeAlias;
+};
+
+/*! Parsed SCS document. */
+struct Document
+{
+    QVector<NodeSpec> nodes;
+    QVector<PairSpec> pairs;
+    QStringList errors;
+
+    QHash<QString, int> nodeIndex;
+    QHash<QString, int> pairIndex;
+};
+
+/*! SCS <-> SCg conversion. */
+class Converter
+{
+public:
+    /*! Parse SCS level 1-4 (a practical subset of the language). */
+    static Document parse(const QString &text);
+
+    /*! Generate SCS text for the graph. */
+    static QString generate(SCgScene *scene);
+
+    /*! Merge a parsed document into an existing scene.
+     *
+     * Nodes are matched by identifier (positions are preserved); pairs are
+     * matched by endpoints and type (bend points are preserved).  Objects
+     * that cannot be represented in SCS (contours, buses) are left intact.
+     */
+    static bool apply(SCgScene *scene, const Document &document,
+                      QString *error = 0);
+
+    /*! Map an SCS type keynode (sc_node_class, ...) to an SCg type alias. */
+    static QString keynodeToTypeAlias(const QString &keynode);
+
+    /*! Map an SCg node type alias to an SCS type keynode (empty if default). */
+    static QString typeAliasToKeynode(const QString &typeAlias);
+};
+
+} // namespace Scs

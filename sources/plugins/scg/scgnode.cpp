@@ -366,7 +366,7 @@ void SCgNode::updateContentViewer()
     if (contentType() != SCgContent::Empty)
     {
         // creating new viewer
-        if (!mContentViewer)
+        if (!mContentViewer && SCgContentFactory::supportedFormats().contains(contentFormat()))
             mContentViewer = SCgContentFactory::createViewer(contentFormat());
 
         if (mContentViewer)

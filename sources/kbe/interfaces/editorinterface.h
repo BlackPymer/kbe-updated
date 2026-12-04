@@ -108,6 +108,10 @@ public:
     /*! Toggle the editor's background grid (no-op for unsupported editors). */
     virtual void setGridVisible(bool) {}
 
+    /*! Show/hide the paired SCS source panel (SCg editor). */
+    virtual void setScsPanelVisible(bool) {}
+    virtual bool isScsPanelVisible() const { return false; }
+
     /*! Export the document to an image (no-op for unsupported editors). */
     virtual bool exportToImage(const QString &) { return false; }
 

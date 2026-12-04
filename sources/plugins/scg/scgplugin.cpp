@@ -55,6 +55,7 @@ QList<QObject*> const & SCgPlugin::interfaces() const
 void SCgPlugin::initialize()
 {
     mInterfaces.push_back(new SCgWindowFactory(this));
+    mInterfaces.push_back(new SCgProjectWindowFactory(this));
 
     SCgContentFactory::registerFactory("string", new SCgContentStringFactory);
     SCgContentFactory::registerFactory("image", new SCgContentImageFactory);

@@ -20,7 +20,7 @@ class NewFileDialog : public QDialog
     /* Available payloads for QListWidgetItem */
     enum Payload
     {
-        EditorTypeRole = 0
+        EditorTypeRole = Qt::UserRole
     };
 public:
     explicit NewFileDialog(QWidget *parent = 0);

@@ -1,5 +1,20 @@
 # Changelog — KBE Studio fork
 
+## r14 — SCS + SCG projects
+
+### Added
+
+* Right-hand SCS source panel for SCg documents with show/hide actions
+  (`Ctrl+Shift+S`, toolbar, Edit menu and View menu).
+* Real-time two-way conversion between the graph and SCS text.
+* Paired `<name>.gwf` + `<name>.scs` projects: saving either file writes both;
+  opening either file imports the same project.
+* `File → New → SCG + SCS project (two files)`.
+* Import of legacy GWF files into SCS and back, including bus arrows (mapped
+  through their owner node) and preservation of contours/buses in the GWF.
+* Converter unit tests and a UI test covering SCS editing, paired save/load,
+  legacy GWF import, panel visibility and bus round trips.
+
 ## r13 — bugfixes and macOS builds
 
 ### Added

@@ -22,6 +22,7 @@ class QUndoGroup;
 class QKeyEvent;
 class QStackedWidget;
 class QLabel;
+class QAction;
 class QActionGroup;
 class EditorInterface;
 class SCgWindow;
@@ -177,6 +178,7 @@ private:
     QLabel *mStatusTheme;
     QLabel *mStatusCollab;
     QAction *mThemeAction;
+    QAction *mScsPanelAction;
 
     void createModernMenus();
     void updateWelcomePage();
