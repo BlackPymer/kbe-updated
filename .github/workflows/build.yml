@@ -429,7 +429,8 @@ jobs:
           test -n "$app"
           log="$(mktemp)"
           set +e
-          QT_QPA_PLATFORM=offscreen "$app/Contents/MacOS/kbe" \
+          QT_QPA_PLATFORM=offscreen QT_DEBUG_PLUGINS=1 \
+              "$app/Contents/MacOS/kbe" \
               --screenshot "$PWD/macos-smoke.png" >"$log" 2>&1
           status=$?
           set -e

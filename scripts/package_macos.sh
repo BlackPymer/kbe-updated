@@ -52,6 +52,18 @@ rewrite_plugin_deps() {
     local binary="$1"
     otool -L "$binary" | tail -n +2 | awk '{print $1}' | while IFS= read -r dep; do
         case "$dep" in
+            @rpath/Qt*.framework/*)
+                rel="${dep#@rpath/}"
+                install_name_tool -change "$dep" \
+                    "@loader_path/../../Frameworks/$rel" "$binary"
+                ;;
+            @rpath/*)
+                base="${dep#@rpath/}"
+                if [ -f "$APP/Contents/Frameworks/$base" ]; then
+                    install_name_tool -change "$dep" \
+                        "@loader_path/../../Frameworks/$base" "$binary"
+                fi
+                ;;
             *"/lib/Qt"*.framework/*)
                 rel="${dep#*/lib/}"
                 install_name_tool -change "$dep" \
