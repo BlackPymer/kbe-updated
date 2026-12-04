@@ -46,11 +46,43 @@ cp "$PLUGIN" "$APP/Contents/MacOS/plugins/scg.dylib"
     -executable="$APP/Contents/MacOS/plugins/scg.dylib"
 
 # macdeployqt only deploys the Cocoa platform by default.  Keep the offscreen
-# and minimal platforms for headless smoke tests and CI.
+# and minimal platforms for headless smoke tests and CI.  They are copied from
+# the Homebrew tree, so rewrite their dependencies to the bundle as well.
+rewrite_plugin_deps() {
+    local binary="$1"
+    otool -L "$binary" | tail -n +2 | awk '{print $1}' | while IFS= read -r dep; do
+        case "$dep" in
+            *"/lib/Qt"*.framework/*)
+                rel="${dep#*/lib/}"
+                install_name_tool -change "$dep" \
+                    "@loader_path/../../Frameworks/$rel" "$binary"
+                ;;
+            /opt/homebrew/*|/usr/local/*)
+                base="$(basename "$dep")"
+                if [ -f "$APP/Contents/Frameworks/$base" ]; then
+                    install_name_tool -change "$dep" \
+                        "@loader_path/../../Frameworks/$base" "$binary"
+                fi
+                ;;
+        esac
+    done
+
+    otool -l "$binary" | awk '/LC_RPATH/{found=1; next} found && /path /{print $2; found=0}' |
+    while IFS= read -r rpath; do
+        case "$rpath" in
+            /opt/homebrew/*|/usr/local/*)
+                install_name_tool -delete_rpath "$rpath" "$binary" 2>/dev/null || true
+                ;;
+        esac
+    done
+}
+
+mkdir -p "$APP/Contents/PlugIns/platforms"
 for plugin in libqoffscreen.dylib libqminimal.dylib; do
     if [ -f "$QTDIR/plugins/platforms/$plugin" ]; then
         cp "$QTDIR/plugins/platforms/$plugin" \
             "$APP/Contents/PlugIns/platforms/$plugin"
+        rewrite_plugin_deps "$APP/Contents/PlugIns/platforms/$plugin"
     fi
 done
 
@@ -128,10 +160,15 @@ codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 
 # Fail the package if macdeployqt left absolute Homebrew Qt paths behind.
-if otool -L "$APP/Contents/MacOS/kbe" "$APP/Contents/MacOS/plugins/scg.dylib" \
-        | grep -E '/(opt|usr/local)/homebrew|/opt/homebrew|/usr/local/opt/qt' >/dev/null; then
-    echo "macOS bundle still references Homebrew Qt paths" >&2
-    otool -L "$APP/Contents/MacOS/kbe" "$APP/Contents/MacOS/plugins/scg.dylib" >&2
+deployed_binaries=("$APP/Contents/MacOS/kbe" "$APP/Contents/MacOS/plugins/scg.dylib")
+for plugin in libqoffscreen.dylib libqminimal.dylib; do
+    [ -f "$APP/Contents/PlugIns/platforms/$plugin" ] && \
+        deployed_binaries+=("$APP/Contents/PlugIns/platforms/$plugin")
+done
+if otool -L "${deployed_binaries[@]}" \
+        | grep -E '/opt/homebrew|/usr/local/opt|/usr/local/Cellar' >/dev/null; then
+    echo "macOS bundle still references Homebrew paths" >&2
+    otool -L "${deployed_binaries[@]}" >&2
     exit 1
 fi
 
