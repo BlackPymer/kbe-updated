@@ -1,5 +1,25 @@
 # Changelog — KBE Studio fork
 
+## r13 — bugfixes and macOS builds
+
+### Added
+
+* macOS arm64 and x86_64 CI builds, self-contained `.app` bundles, ad-hoc
+  signing, Gatekeeper instructions, and the auto-updater for macOS.
+* Regression tests for grid phase stability, nested contour serialization and
+  KBE 0.4 identifier positions.
+
+### Fixed
+
+* Grid jitter while nodes/contours move: grid lines are now anchored to the
+  scene origin instead of the fractional exposed rectangle.
+* Contour contents disappearing in live sessions: collaboration snapshots now
+  serialize child objects and their parent contour instead of skipping them.
+* Old `.gwf` identifiers overlapping: restored KBE 0.4 `Left`/`Right`
+  identifier positions (`idtf_pos=4/5`).
+* Nested contours and their nodes are preserved through live-state round trips.
+* macOS libc++ build (`std::auto_ptr` removed).
+
 ## 0.5.0 — modernization & live collaboration release
 
 ### Added

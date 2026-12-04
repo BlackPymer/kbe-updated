@@ -1,6 +1,6 @@
 # KBE Studio 0.5.0
 
-> **Download the latest builds (Linux and Windows):**
+> **Download the latest builds (Linux, Windows and macOS):**
 > [github.com/BlackPymer/kbe-updated/releases/latest](https://github.com/BlackPymer/kbe-updated/releases/latest)
 >
 > **Original application:**
