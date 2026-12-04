@@ -425,7 +425,12 @@ jobs:
       - name: Test macOS auto-updater
         run: |
           set -euo pipefail
-          pkg="$(ls -d dist/KBE-Studio-*-macos-*)"
+          pkg=""
+          for candidate in dist/KBE-Studio-*-macos-*/; do
+              pkg="${candidate%/}"
+              break
+          done
+          test -n "$pkg"
           work="$(mktemp -d)"
           cp -R "$pkg" "$work/install"
           cp -R "$pkg" "$work/newroot"
