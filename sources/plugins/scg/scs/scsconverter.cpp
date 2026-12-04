@@ -564,7 +564,12 @@ private:
     Element parseTripleWithSubject(const Element &subject, const QString &op,
                                    const QString &objectAndAttrs)
     {
-        const bool reverse = (op.endsWith(QLatin1Char('<')) && !op.endsWith(QLatin1String("<=>")));
+        const bool reverse = op.endsWith(QLatin1Char('<')) ||
+                op.endsWith(QLatin1String("<|-")) ||
+                op.endsWith(QLatin1String("</-")) ||
+                op.endsWith(QLatin1String("<~")) ||
+                op.endsWith(QLatin1String("<|~")) ||
+                op.endsWith(QLatin1String("</~"));
         const bool variable = op.startsWith(QLatin1Char('_'));
 
         QString objectText = objectAndAttrs.trimmed();
@@ -862,6 +867,14 @@ QString Converter::generate(SCgScene *scene)
     }
 
     QSet<SCgObject*> referencedPairs;
+    for (SCgPair *pair : pairs)
+    {
+        if (pair->beginObject() && pair->beginObject()->type() == SCgPair::Type)
+            referencedPairs.insert(pair->beginObject());
+        if (pair->endObject() && pair->endObject()->type() == SCgPair::Type)
+            referencedPairs.insert(pair->endObject());
+    }
+
     QSet<SCgObject*> visiting;
     QStringList lines;
 
