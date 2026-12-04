@@ -1163,6 +1163,13 @@ bool MainWindow::windowWillBeClosed(QWidget* w)
 
     it.value()->_setObserver(0);
 
+    // Automated screenshots must not block on a save prompt.
+    if (qApp->property("kbe-screenshot-mode").toBool())
+    {
+        mWidget2EditorInterface.erase(it);
+        return true;
+    }
+
     // check if it saved
     EditorInterface *editor = it.value();
     if (!editor->isSaved())

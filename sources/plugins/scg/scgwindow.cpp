@@ -657,7 +657,10 @@ bool SCgWindow::loadFromFile(const QString &fileName)
     {
         regenerateScsFromGraph();
         if (ext == QLatin1String("gwf"))
+        {
+            mScsDirty = true;
             mScsPanel->setStatus(tr("generated from the graph; Save creates the sidecar"));
+        }
     }
     else if (!scsLoaded && ext == QLatin1String("gwf"))
     {

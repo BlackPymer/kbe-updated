@@ -132,10 +132,14 @@ static void testScsOldGwfImport()
     window.show();
 
     CHECK(window.loadFromFile(source), "legacy GWF must load");
+    EditorInterface *legacyEditor = &window;
+    CHECK(!legacyEditor->isSaved(),
+          "legacy GWF without a sidecar must be marked for saving");
     const QString gwf = dir.filePath("legacy.gwf");
     const QString scs = dir.filePath("legacy.scs");
     CHECK(window.saveToFile(gwf), "legacy GWF must save as a project");
     CHECK(QFile::exists(scs), "legacy GWF must get a paired SCS file");
+    CHECK(legacyEditor->isSaved(), "saving both files must clear the dirty state");
     window.close();
 
     SCgWindow reopened("scs-old-gwf-reopen");

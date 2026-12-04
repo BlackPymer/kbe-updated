@@ -91,6 +91,9 @@ int main(int argc, char *argv[])
         }
     }
 
+    if (!screenshotPath.isEmpty())
+        a.setProperty("kbe-screenshot-mode", true);
+
     QDir binPath(QCoreApplication::applicationDirPath());
 
     // The macOS package keeps KBE's plugins in Contents/MacOS/plugins, next
