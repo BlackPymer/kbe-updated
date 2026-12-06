@@ -6,10 +6,13 @@
 
 #pragma once
 
+#include "interfaces/collaborationcursor.h"
+
 #include <QByteArray>
 #include <QObject>
 #include <QStringList>
 #include <QUrl>
+#include <QVector>
 
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -43,13 +46,16 @@ signals:
     void disconnected();
     void stateApplied(bool ok);
     void participantsChanged(const QStringList &participants);
+    void cursorsChanged(const QVector<CollaborationCursor> &cursors);
     void errorOccurred(const QString &message);
 
 private slots:
     void poll();
     void upload();
+    void sendCursor();
     void onPollFinished();
     void onUploadFinished();
+    void onCursorFinished();
 
 private:
     QUrl endpoint(const QString &path) const;
@@ -59,18 +65,24 @@ private:
     QNetworkAccessManager *mNetwork;
     QTimer *mPollTimer;
     QTimer *mUploadTimer;
+    QTimer *mCursorTimer;
     QNetworkReply *mPollReply;
     QNetworkReply *mUploadReply;
+    QNetworkReply *mCursorReply;
 
     QUrl mBaseUrl;
     QString mCode;
     QString mName;
     QStringList mParticipants;
+    QVector<CollaborationCursor> mCursors;
     QByteArray mLastSent;
     int mRevision;
     bool mApplyingRemote;
     bool mJoined;
     bool mConnected;
     bool mPendingLocalChange;
+    bool mCursorUnsupported;
+    QByteArray mLastCursorBody;
+    qint64 mLastCursorSentMs;
     EditorInterface *mEditor;
 };

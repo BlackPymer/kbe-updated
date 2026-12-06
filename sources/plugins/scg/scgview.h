@@ -6,7 +6,10 @@
 
 #pragma once
 
+#include "interfaces/collaborationcursor.h"
+
 #include <QGraphicsView>
+#include <QVector>
 
 class SCgWindow;
 class SCgObject;
@@ -27,8 +30,14 @@ public:
     //! Actions, provided by this view.
     QList<QAction*> actions() const;
 
+    //! Pointers of other live-session participants (scene coordinates).
+    void setCollaborationCursors(const QVector<CollaborationCursor> &cursors);
+    QVector<CollaborationCursor> collaborationCursors() const;
+    int remoteCursorCount() const;
+
 protected:
     void contextMenuEvent(QContextMenuEvent *event);
+    void drawForeground(QPainter *painter, const QRectF &rect);
 
     void mouseMoveEvent (QMouseEvent * event);
     void mousePressEvent (QMouseEvent * event);
@@ -96,6 +105,7 @@ private:
     SCgWindow *mWindow;
 
     bool isSceneRectControlled;
+    QVector<CollaborationCursor> mCollaborationCursors;
 
 signals:
     //! Emitted, when scale factor is changed.

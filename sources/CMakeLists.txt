@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(KBE VERSION 0.5.1 LANGUAGES C CXX)
+project(KBE VERSION 0.6.0 LANGUAGES C CXX)
 
 # ---------------------------------------------------------------------------
 #  KBE 2.0 — modern build (Qt 5.15 / Qt 6 ready)

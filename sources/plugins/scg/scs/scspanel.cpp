@@ -7,8 +7,10 @@
 #include "scspanel.h"
 
 #include <QFontDatabase>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QRegularExpression>
 #include <QSignalBlocker>
@@ -96,6 +98,89 @@ private:
     QTextCharFormat mAlias;
 };
 
+class ScsEditor : public QPlainTextEdit
+{
+public:
+    explicit ScsEditor(QWidget *parent)
+        : QPlainTextEdit(parent)
+    {
+        setMouseTracking(true);
+    }
+
+    void setRemoteCursors(const QVector<CollaborationCursor> &cursors)
+    {
+        mRemoteCursors = cursors;
+        viewport()->update();
+    }
+
+    int remoteCursorCount() const
+    {
+        int count = 0;
+        for (const CollaborationCursor &cursor : mRemoteCursors)
+            if (cursor.inText && cursor.visible && cursor.textPosition >= 0)
+                ++count;
+        return count;
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        QPlainTextEdit::paintEvent(event);
+        if (mRemoteCursors.isEmpty())
+            return;
+
+        QPainter painter(viewport());
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const QRect area = viewport()->rect();
+        const int lastPosition = qMax(0, document()->characterCount() - 1);
+
+        for (const CollaborationCursor &cursor : mRemoteCursors)
+        {
+            if (!cursor.inText || !cursor.visible || cursor.textPosition < 0)
+                continue;
+
+            QTextCursor textCursor(document());
+            textCursor.setPosition(qBound(0, cursor.textPosition, lastPosition));
+            QRect caret = cursorRect(textCursor);
+            if (caret.height() <= 0)
+                caret.setHeight(fontMetrics().height());
+            if (!area.intersects(caret.adjusted(-2, -2, 2, 2)))
+                continue;
+
+            painter.setPen(QPen(cursor.color, 2));
+            painter.drawLine(caret.left(), caret.top(),
+                             caret.left(), caret.bottom());
+
+            QFont font = painter.font();
+            font.setPointSizeF(8.5);
+            font.setBold(true);
+            painter.setFont(font);
+            const QFontMetrics metrics(font);
+            const QString name = metrics.elidedText(cursor.name, Qt::ElideRight, 180);
+            const int width = metrics.horizontalAdvance(name) + 10;
+            const int height = metrics.height() + 3;
+            QPoint label(caret.left(), caret.bottom() + 1);
+            if (label.x() + width > area.right() - 2)
+                label.setX(area.right() - width - 2);
+            if (label.y() + height > area.bottom() - 2)
+                label.setY(caret.top() - height - 1);
+            label.setX(qMax(2, label.x()));
+            label.setY(qMax(2, label.y()));
+
+            const QRectF badge(label, QSizeF(width, height));
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(cursor.color);
+            painter.drawRoundedRect(badge, 3, 3);
+            painter.setPen(cursor.color.lightnessF() > 0.62 ? QColor("#101418")
+                                                           : QColor("#ffffff"));
+            painter.drawText(badge, Qt::AlignCenter, name);
+        }
+    }
+
+private:
+    QVector<CollaborationCursor> mRemoteCursors;
+};
+
 } // namespace
 
 SCgScsPanel::SCgScsPanel(QWidget *parent)
@@ -128,7 +213,7 @@ SCgScsPanel::SCgScsPanel(QWidget *parent)
     headerLayout->addWidget(mStatus);
     layout->addWidget(header);
 
-    mEditor = new QPlainTextEdit(this);
+    mEditor = new ScsEditor(this);
     mEditor->setObjectName(QStringLiteral("scsEditor"));
     mEditor->setLineWrapMode(QPlainTextEdit::NoWrap);
     mEditor->setTabStopDistance(28);
@@ -188,6 +273,39 @@ void SCgScsPanel::setStatus(const QString &status)
         return;
     mStatus->setStyleSheet(QString());
     mStatus->setText(status);
+}
+
+void SCgScsPanel::setCollaborationCursors(const QVector<CollaborationCursor> &cursors)
+{
+    if (ScsEditor *editor = dynamic_cast<ScsEditor*>(mEditor))
+        editor->setRemoteCursors(cursors);
+}
+
+int SCgScsPanel::remoteCursorCount() const
+{
+    if (ScsEditor *editor = dynamic_cast<ScsEditor*>(mEditor))
+        return editor->remoteCursorCount();
+    return 0;
+}
+
+QWidget *SCgScsPanel::editorViewport() const
+{
+    return mEditor ? mEditor->viewport() : 0;
+}
+
+int SCgScsPanel::cursorPositionAt(const QPoint &viewportPos) const
+{
+    return mEditor ? mEditor->cursorForPosition(viewportPos).position() : -1;
+}
+
+int SCgScsPanel::currentCursorPosition() const
+{
+    return mEditor ? mEditor->textCursor().position() : -1;
+}
+
+bool SCgScsPanel::editorHasFocus() const
+{
+    return mEditor && mEditor->hasFocus();
 }
 
 void SCgScsPanel::onEditorChanged()

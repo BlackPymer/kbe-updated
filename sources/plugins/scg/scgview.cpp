@@ -28,6 +28,9 @@
 #include <QUndoStack>
 #include <QCompleter>
 #include <QFileInfo>
+#include <QFontMetrics>
+#include <QPainter>
+#include <QPainterPath>
 
 SCgView::SCgView(QWidget *parent, SCgWindow *window) :
     QGraphicsView(parent),
@@ -58,6 +61,7 @@ SCgView::SCgView(QWidget *parent, SCgWindow *window) :
     setResizeAnchor(AnchorViewCenter);
     setDragMode(QGraphicsView::RubberBandDrag);
     setAcceptDrops(true);
+    viewport()->setMouseTracking(true);
     connect(mWindow->undoStack(), SIGNAL(indexChanged(int)), this, SLOT(updateActionsState(int)) );
     createActions();
 }
@@ -66,6 +70,93 @@ SCgView::~SCgView()
 {
     if (mContextMenu)   delete mContextMenu;
     mContextObject = 0;
+}
+
+void SCgView::setCollaborationCursors(const QVector<CollaborationCursor> &cursors)
+{
+    if (mCollaborationCursors == cursors)
+        return;
+    mCollaborationCursors = cursors;
+    viewport()->update();
+}
+
+QVector<CollaborationCursor> SCgView::collaborationCursors() const
+{
+    return mCollaborationCursors;
+}
+
+int SCgView::remoteCursorCount() const
+{
+    int count = 0;
+    for (const CollaborationCursor &cursor : mCollaborationCursors)
+        if (cursor.visible && !cursor.inText)
+            ++count;
+    return count;
+}
+
+void SCgView::drawForeground(QPainter *painter, const QRectF &rect)
+{
+    QGraphicsView::drawForeground(painter, rect);
+    if (mCollaborationCursors.isEmpty() || !painter)
+        return;
+
+    const QRect viewportRect = viewport()->rect();
+    painter->save();
+    // Draw in viewport pixels so cursor names stay readable at every zoom.
+    painter->resetTransform();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    for (const CollaborationCursor &cursor : mCollaborationCursors)
+    {
+        if (!cursor.visible || cursor.inText)
+            continue;
+        const QPointF point = mapFromScene(cursor.scenePosition);
+        if (!viewportRect.adjusted(-20, -20, 20, 20).contains(point.toPoint()))
+            continue;
+
+        painter->save();
+        painter->translate(point);
+
+        QPainterPath pointer;
+        pointer.moveTo(0, 0);
+        pointer.lineTo(0, 18);
+        pointer.lineTo(4.5, 13.5);
+        pointer.lineTo(7.5, 20);
+        pointer.lineTo(10.5, 18.5);
+        pointer.lineTo(7.5, 12);
+        pointer.lineTo(13, 12);
+        pointer.closeSubpath();
+        painter->setBrush(cursor.color);
+        painter->setPen(QPen(Qt::white, 1.4));
+        painter->drawPath(pointer);
+        painter->restore();
+
+        QFont font = painter->font();
+        font.setBold(true);
+        font.setPointSizeF(9.0);
+        painter->setFont(font);
+        const QFontMetrics metrics(font);
+        const QString name = metrics.elidedText(cursor.name, Qt::ElideRight, 180);
+        const int width = metrics.horizontalAdvance(name) + 12;
+        const int height = metrics.height() + 4;
+
+        QPointF label(point.x() + 2, point.y() + 21);
+        if (label.x() + width > viewportRect.right() - 2)
+            label.setX(viewportRect.right() - width - 2);
+        if (label.y() + height > viewportRect.bottom() - 2)
+            label.setY(point.y() - height - 4);
+        label.setX(qMax<qreal>(2, label.x()));
+        label.setY(qMax<qreal>(2, label.y()));
+
+        const QRectF badge(label, QSizeF(width, height));
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(cursor.color);
+        painter->drawRoundedRect(badge, 4, 4);
+        painter->setPen(cursor.color.lightnessF() > 0.62 ? QColor("#101418")
+                                                        : QColor("#ffffff"));
+        painter->drawText(badge, Qt::AlignCenter, name);
+    }
+    painter->restore();
 }
 
 void SCgView::createActions()

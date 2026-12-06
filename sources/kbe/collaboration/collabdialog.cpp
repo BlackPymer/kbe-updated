@@ -367,9 +367,14 @@ void CollabDialog::startHosting()
     }
 
     QSettings settings;
-    QString sessionName = settings.value(Config::settingsUserName).toString().trimmed();
-    if (sessionName.isEmpty())
-        sessionName = QString::fromLocal8Bit(qgetenv("USER"));
+    QString displayName = settings.value(Config::settingsUserName).toString().trimmed();
+    if (displayName.isEmpty())
+        displayName = QString::fromLocal8Bit(qgetenv("USER")).trimmed();
+    if (displayName.isEmpty())
+        displayName = tr("Host");
+    mServer->setLocalName(displayName);
+
+    QString sessionName = displayName;
     const QString documentName = QFileInfo(mEditor->currentFileName()).fileName();
     if (!documentName.isEmpty())
         sessionName = sessionName.isEmpty() ? documentName

@@ -1,5 +1,26 @@
 # Changelog — KBE Studio fork
 
+## 0.6.0 — live cursors for online sessions
+
+### Added
+
+* Participant cursors in live sessions. Each participant receives a stable
+  bright colour assigned by the host, and the cursor is drawn with the
+  participant's name underneath.
+* Graph pointer positions are converted to KBE scene coordinates before they
+  are transmitted, so cursors remain correct at any zoom or scroll offset.
+* The SCS source panel shows remote participants' text carets with the same
+  colour and name badge.
+* SCS edits are synchronised in mixed SCG + SCS projects: an edit in either
+  panel reaches the graph and the other participant's SCS panel.
+* Protocol support for `POST /cursor`, cursor state in `/state` responses,
+  stale-cursor expiry and automatic fallback for older hosts.
+
+### Fixed
+
+* Collaboration participants no longer produce a storm of participant-change
+  events on every pointer update.
+
 ## 0.5.1 — SCS notation, identifiers and updater polish
 
 ### Added

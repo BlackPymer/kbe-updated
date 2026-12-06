@@ -26,7 +26,7 @@ const QString& SCsPlugin::name() const
 
 const QString& SCsPlugin::version() const
 {
-    static QString version = "0.5.1";
+    static QString version = "0.6.0";
     return version;
 }
 

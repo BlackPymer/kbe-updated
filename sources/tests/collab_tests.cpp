@@ -8,6 +8,7 @@
 #include "interfaces/editorinterface.h"
 
 #include <QApplication>
+#include <QColor>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QHostAddress>
@@ -229,6 +230,70 @@ static void testHttpSession()
           "guest edit of A must be merged");
     CHECK(editor.state.contains("\"idtf\":\"B1\""),
           "host edit of B must not be overwritten by the guest's stale copy");
+
+    // Live pointers: the host assigns a stable bright colour per participant
+    // and includes scene coordinates in every state response.
+    QJsonObject cursor;
+    cursor["x"] = 123.5;
+    cursor["y"] = -42.25;
+    cursor["text"] = 7;
+    cursor["in_text"] = false;
+    cursor["visible"] = true;
+    const QByteArray cursorReply = request(
+        endpoint(server, "/cursor", code, "Guest"),
+        QJsonDocument(cursor).toJson(QJsonDocument::Compact), "POST", &status);
+    CHECK(status == 200, "cursor publish must succeed");
+    const QString guestColor = QJsonDocument::fromJson(cursorReply).object()
+            .value("color").toString();
+    const QColor guestRgb(guestColor);
+    CHECK(guestRgb.isValid(), "server must return an assigned cursor colour");
+    CHECK(guestRgb.saturation() > 150, "cursor colour must be bright");
+    CHECK(guestRgb.value() > 180, "cursor colour must be visible on dark backgrounds");
+
+    QJsonObject secondCursor = cursor;
+    secondCursor["x"] = 10;
+    const QByteArray secondReply = request(
+        endpoint(server, "/cursor", code, "Second"),
+        QJsonDocument(secondCursor).toJson(QJsonDocument::Compact), "POST", &status);
+    CHECK(status == 200, "second cursor publish must succeed");
+    const QString secondColor = QJsonDocument::fromJson(secondReply).object()
+            .value("color").toString();
+    CHECK(!secondColor.isEmpty() && secondColor != guestColor,
+          "participants must receive different cursor colours");
+
+    const QByteArray stateWithCursors = request(
+        endpoint(server, "/state", code, "Observer", -1), QByteArray(), "GET", &status);
+    const QJsonArray cursors = QJsonDocument::fromJson(stateWithCursors).object()
+            .value("cursors").toArray();
+    bool foundGuest = false;
+    for (const QJsonValue &value : cursors)
+    {
+        const QJsonObject item = value.toObject();
+        if (item.value("name").toString() != "Guest")
+            continue;
+        foundGuest = true;
+        CHECK(qAbs(item.value("x").toDouble() - 123.5) < 0.001,
+              "state must carry graph cursor x in scene coordinates");
+        CHECK(qAbs(item.value("y").toDouble() + 42.25) < 0.001,
+              "state must carry graph cursor y in scene coordinates");
+        CHECK(item.value("color").toString() == guestColor,
+              "cursor colour must stay stable for a participant");
+    }
+    CHECK(foundGuest, "state must include active participant cursors");
+
+    // Invisible pointers are omitted instead of leaving ghost cursors.
+    QJsonObject hiddenCursor = cursor;
+    hiddenCursor["visible"] = false;
+    request(endpoint(server, "/cursor", code, "Guest"),
+            QJsonDocument(hiddenCursor).toJson(QJsonDocument::Compact), "POST", &status);
+    const QByteArray hiddenState = request(
+        endpoint(server, "/state", code, "Observer", -1), QByteArray(), "GET", &status);
+    bool hiddenStillVisible = false;
+    for (const QJsonValue &value : QJsonDocument::fromJson(hiddenState).object()
+             .value("cursors").toArray())
+        if (value.toObject().value("name").toString() == "Guest")
+            hiddenStillVisible = true;
+    CHECK(!hiddenStillVisible, "hidden cursors must not be published");
 
     // Authentication.
     request(endpoint(server, "/info", "WRONG"), QByteArray(), "GET", &status);

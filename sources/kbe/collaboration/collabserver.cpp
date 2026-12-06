@@ -23,7 +23,11 @@
 #include <QUrl>
 #include <QUrlQuery>
 
+#include <algorithm>
+
 namespace {
+
+const int kCursorTimeoutMs = 6000;
 
 QString randomCode()
 {
@@ -56,6 +60,7 @@ CollabServer::CollabServer(QObject *parent)
     , mDiscoverySocket(0)
     , mAnnounceTimer(0)
     , mDiscoverable(true)
+    , mCursorTimer(new QTimer(this))
     , mCode(randomCode())
     , mPartyName(tr("KBE Live session"))
     , mRevision(0)
@@ -63,6 +68,8 @@ CollabServer::CollabServer(QObject *parent)
     , mEditor(0)
 {
     connect(mServer, &QTcpServer::newConnection, this, &CollabServer::onNewConnection);
+    mCursorTimer->setInterval(250);
+    connect(mCursorTimer, &QTimer::timeout, this, &CollabServer::pollPresence);
 }
 
 CollabServer::~CollabServer()
@@ -89,6 +96,9 @@ bool CollabServer::start(quint16 port, QString *error)
     mState = currentState();
     mPeerBaselines.clear();
     mPeers.clear();
+    clearPresence();
+    mCursorTimer->start();
+    pollPresence();
 
     // UDP beacon: lets people on the same LAN find the party without typing
     // an IP address.  It is only a broadcast on the local network; no data
@@ -140,6 +150,8 @@ void CollabServer::stop()
 
     mPeerBaselines.clear();
     mPeers.clear();
+    mCursorTimer->stop();
+    clearPresence();
 }
 
 void CollabServer::setDiscoverable(bool enabled)
@@ -324,6 +336,130 @@ void CollabServer::setEditor(EditorInterface *editor)
 {
     mEditor = editor;
     mState = currentState();
+    if (isRunning() && !mCursorTimer->isActive())
+        mCursorTimer->start();
+    pollPresence();
+}
+
+void CollabServer::setLocalName(const QString &name)
+{
+    const QString cleaned = name.trimmed();
+    if (mLocalName == cleaned)
+        return;
+    if (!mLocalName.isEmpty())
+    {
+        mCursorStates.remove(mLocalName);
+        mCursorUpdated.remove(mLocalName);
+    }
+    mLocalName = cleaned.isEmpty() ? tr("Host") : cleaned;
+    pollPresence();
+}
+
+QString CollabServer::localName() const
+{
+    return mLocalName.isEmpty() ? tr("Host") : mLocalName;
+}
+
+QVector<CollaborationCursor> CollabServer::collaborationCursors() const
+{
+    QVector<CollaborationCursor> result;
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    for (auto it = mCursorStates.constBegin(); it != mCursorStates.constEnd(); ++it)
+    {
+        const QDateTime updated = mCursorUpdated.value(it.key());
+        if (!it.value().visible || updated.msecsTo(now) > kCursorTimeoutMs)
+            continue;
+        result.append(it.value());
+    }
+    std::sort(result.begin(), result.end(),
+              [](const CollaborationCursor &a, const CollaborationCursor &b) {
+                  return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+              });
+    return result;
+}
+
+void CollabServer::pollPresence()
+{
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+
+    if (mEditor)
+    {
+        CollaborationCursor cursor;
+        if (mEditor->localCollaborationCursor(&cursor))
+        {
+            cursor.name = localName();
+            cursor.color = colorForName(cursor.name);
+            mCursorStates[cursor.name] = cursor;
+            mCursorUpdated[cursor.name] = now;
+        }
+    }
+
+    for (auto it = mCursorUpdated.begin(); it != mCursorUpdated.end(); )
+    {
+        if (it.value().msecsTo(now) > kCursorTimeoutMs)
+        {
+            mCursorStates.remove(it.key());
+            it = mCursorUpdated.erase(it);
+        }
+        else
+            ++it;
+    }
+
+    broadcastCursors();
+}
+
+QColor CollabServer::colorForName(const QString &name)
+{
+    if (mCursorColors.contains(name))
+        return mCursorColors.value(name);
+
+    QColor chosen;
+    int bestDistance = -1;
+    for (int attempt = 0; attempt < 48; ++attempt)
+    {
+        const int hue = QRandomGenerator::global()->bounded(360);
+        const QColor candidate = QColor::fromHsv(hue, 235, 255);
+        int nearest = 360;
+        for (const QColor &used : mCursorColors)
+        {
+            int distance = qAbs(candidate.hue() - used.hue());
+            distance = qMin(distance, 360 - distance);
+            nearest = qMin(nearest, distance);
+        }
+        if (nearest > bestDistance)
+        {
+            bestDistance = nearest;
+            chosen = candidate;
+        }
+        if (bestDistance >= 45)
+            break;
+    }
+    if (!chosen.isValid())
+        chosen = QColor::fromHsv(QRandomGenerator::global()->bounded(360), 235, 255);
+
+    mCursorColors.insert(name, chosen);
+    return chosen;
+}
+
+void CollabServer::broadcastCursors()
+{
+    const QVector<CollaborationCursor> current = collaborationCursors();
+    if (current == mLastCursors)
+        return;
+    mLastCursors = current;
+    emit cursorsChanged(current);
+}
+
+void CollabServer::clearPresence()
+{
+    mCursorStates.clear();
+    mCursorUpdated.clear();
+    mCursorColors.clear();
+    if (!mLastCursors.isEmpty())
+    {
+        mLastCursors.clear();
+        emit cursorsChanged(QVector<CollaborationCursor>());
+    }
 }
 
 EditorInterface *CollabServer::editor() const
@@ -455,8 +591,10 @@ void CollabServer::handleRequest(QTcpSocket *socket, const Request &request)
 
     if (!name.isEmpty())
     {
+        const bool isNew = !mPeers.contains(name);
         mPeers[name] = QDateTime::currentDateTimeUtc();
-        emit participantsChanged();
+        if (isNew)
+            emit participantsChanged();
     }
 
     if (request.path == "/" || request.path == "/join")
@@ -484,15 +622,50 @@ void CollabServer::handleRequest(QTcpSocket *socket, const Request &request)
         return;
     }
 
-    if (request.path != "/state")
-    {
-        sendResponse(socket, 404, "text/plain", "Not found");
-        return;
-    }
-
     if (!mCode.isEmpty() && providedCode != mCode)
     {
         sendResponse(socket, 403, "application/json", "{\"error\":\"invalid code\"}");
+        return;
+    }
+
+    if (request.path == "/cursor")
+    {
+        if (request.method != "POST" || name.isEmpty())
+        {
+            sendResponse(socket, request.method == "POST" ? 400 : 405,
+                         "application/json", "{\"error\":\"name required\"}");
+            return;
+        }
+
+        const QJsonDocument document = QJsonDocument::fromJson(request.body);
+        const QJsonObject body = document.object();
+        CollaborationCursor cursor;
+        cursor.name = name;
+        cursor.color = colorForName(name);
+        cursor.visible = body.value("visible").toBool(true);
+        cursor.inText = body.value("in_text").toBool(false);
+        cursor.textPosition = body.value("text").toInt(-1);
+        const double x = body.value("x").toDouble(0.0);
+        const double y = body.value("y").toDouble(0.0);
+        if (!qIsFinite(x) || !qIsFinite(y))
+            cursor.visible = false;
+        cursor.scenePosition = QPointF(x, y);
+
+        mCursorStates[name] = cursor;
+        mCursorUpdated[name] = QDateTime::currentDateTimeUtc();
+        broadcastCursors();
+
+        QJsonObject response;
+        response["ok"] = true;
+        response["color"] = cursor.color.name();
+        sendResponse(socket, 200, "application/json",
+                     QJsonDocument(response).toJson(QJsonDocument::Compact));
+        return;
+    }
+
+    if (request.path != "/state")
+    {
+        sendResponse(socket, 404, "text/plain", "Not found");
         return;
     }
 
@@ -507,6 +680,7 @@ void CollabServer::handleRequest(QTcpSocket *socket, const Request &request)
         QJsonObject response;
         response["revision"] = mRevision;
         response["participants"] = QJsonArray::fromStringList(participants());
+        response["cursors"] = cursorsJson();
 
         if (since != mRevision && !mState.isEmpty())
         {
@@ -538,12 +712,30 @@ void CollabServer::handleRequest(QTcpSocket *socket, const Request &request)
         response["revision"] = mRevision;
         response["state"] = QString::fromUtf8(merged);
         response["participants"] = QJsonArray::fromStringList(participants());
+        response["cursors"] = cursorsJson();
         sendResponse(socket, 200, "application/json",
                      QJsonDocument(response).toJson(QJsonDocument::Compact));
         return;
     }
 
     sendResponse(socket, 405, "text/plain", "Method not allowed");
+}
+
+QJsonArray CollabServer::cursorsJson() const
+{
+    QJsonArray result;
+    for (const CollaborationCursor &cursor : collaborationCursors())
+    {
+        QJsonObject item;
+        item["name"] = cursor.name;
+        item["color"] = cursor.color.name();
+        item["x"] = cursor.scenePosition.x();
+        item["y"] = cursor.scenePosition.y();
+        item["text"] = cursor.textPosition;
+        item["in_text"] = cursor.inText;
+        result.append(item);
+    }
+    return result;
 }
 
 void CollabServer::sendResponse(QTcpSocket *socket, int status, const QByteArray &contentType,

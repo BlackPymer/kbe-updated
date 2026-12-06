@@ -184,6 +184,9 @@ private:
     void updateWelcomePage();
     void updateCollabStatus();
     void ensureCollaborationObjects();
+    void applyCollaborationCursors(const QVector<CollaborationCursor> &cursors,
+                                   const QString &localName);
+    void clearCollaborationCursors();
 
 public slots:
     void onUpdateMenu();

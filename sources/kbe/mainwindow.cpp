@@ -429,6 +429,10 @@ void MainWindow::ensureCollaborationObjects()
                 statusBar()->showMessage(tr("Could not apply a remote change"), 5000);
             updateCollabStatus();
         });
+        connect(mCollabServer, &CollabServer::cursorsChanged, this,
+                [this](const QVector<CollaborationCursor> &cursors) {
+            applyCollaborationCursors(cursors, mCollabServer->localName());
+        });
     }
 
     if (!mCollabClient)
@@ -438,6 +442,10 @@ void MainWindow::ensureCollaborationObjects()
         connect(mCollabClient, &CollabClient::disconnected, this, &MainWindow::updateCollabStatus);
         connect(mCollabClient, &CollabClient::participantsChanged,
                 this, &MainWindow::updateCollabStatus);
+        connect(mCollabClient, &CollabClient::cursorsChanged, this,
+                [this](const QVector<CollaborationCursor> &cursors) {
+            applyCollaborationCursors(cursors, mCollabClient->userName());
+        });
         connect(mCollabClient, &CollabClient::stateApplied, this, [this](bool ok) {
             if (!ok)
                 statusBar()->showMessage(tr("Could not apply the remote document"), 5000);
@@ -446,6 +454,28 @@ void MainWindow::ensureCollaborationObjects()
             statusBar()->showMessage(tr("Live session: %1").arg(message), 6000);
         });
     }
+}
+
+void MainWindow::applyCollaborationCursors(
+        const QVector<CollaborationCursor> &cursors, const QString &localName)
+{
+    if (!mCollabEditor)
+        return;
+
+    QVector<CollaborationCursor> remote;
+    for (const CollaborationCursor &cursor : cursors)
+    {
+        if (!localName.isEmpty() && cursor.name == localName)
+            continue;
+        remote.append(cursor);
+    }
+    mCollabEditor->setCollaborationCursors(remote);
+}
+
+void MainWindow::clearCollaborationCursors()
+{
+    if (mCollabEditor)
+        mCollabEditor->setCollaborationCursors(QVector<CollaborationCursor>());
 }
 
 void MainWindow::updateCollabStatus()
@@ -556,6 +586,8 @@ void MainWindow::onCollaboration()
         mCollabDialog = 0;
     }
 
+    if (mCollabEditor && mCollabEditor != editor)
+        mCollabEditor->setCollaborationCursors(QVector<CollaborationCursor>());
     mCollabEditor = editor;
     if (!mCollabDialog)
     {
@@ -577,6 +609,7 @@ void MainWindow::onStopCollaboration()
         mCollabServer->stop();
     if (mCollabClient)
         mCollabClient->leave();
+    clearCollaborationCursors();
     if (mCollabDialog)
         mCollabDialog->refresh();
     updateCollabStatus();

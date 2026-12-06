@@ -79,7 +79,7 @@ def revision_number(value: str) -> int:
 def parse_asset_name(name: str) -> tuple:
     """Return (version, revision, platform) from a release asset name.
 
-    Current releases use ``KBE-Studio-0.5.1-linux-x86_64.zip``.  The older
+    Current releases use ``KBE-Studio-0.6.0-linux-x86_64.zip``.  The older
     ``KBE-Studio-0.5.0-r15-...`` form is still accepted so that installations
     built before the switch can update themselves.
     """

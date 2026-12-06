@@ -8,6 +8,7 @@
 
 #include "interfaces/editorinterface.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -17,18 +18,50 @@
 #include <QTimer>
 #include <QUrlQuery>
 
+namespace {
+
+QVector<CollaborationCursor> parseCursors(const QJsonObject &response)
+{
+    QVector<CollaborationCursor> cursors;
+    const QJsonArray array = response.value("cursors").toArray();
+    for (const QJsonValue &value : array)
+    {
+        const QJsonObject item = value.toObject();
+        CollaborationCursor cursor;
+        cursor.name = item.value("name").toString();
+        if (cursor.name.isEmpty())
+            continue;
+        cursor.color = QColor(item.value("color").toString());
+        if (!cursor.color.isValid())
+            cursor.color = QColor(QStringLiteral("#38bdf8"));
+        cursor.scenePosition = QPointF(item.value("x").toDouble(),
+                                       item.value("y").toDouble());
+        cursor.textPosition = item.value("text").toInt(-1);
+        cursor.inText = item.value("in_text").toBool(false);
+        cursor.visible = true;
+        cursors.append(cursor);
+    }
+    return cursors;
+}
+
+} // namespace
+
 CollabClient::CollabClient(QObject *parent)
     : QObject(parent)
     , mNetwork(new QNetworkAccessManager(this))
     , mPollTimer(new QTimer(this))
     , mUploadTimer(new QTimer(this))
+    , mCursorTimer(new QTimer(this))
     , mPollReply(0)
     , mUploadReply(0)
+    , mCursorReply(0)
     , mRevision(-1)
     , mApplyingRemote(false)
     , mJoined(false)
     , mConnected(false)
     , mPendingLocalChange(false)
+    , mCursorUnsupported(false)
+    , mLastCursorSentMs(0)
     , mEditor(0)
 {
     mPollTimer->setInterval(750);
@@ -38,6 +71,9 @@ CollabClient::CollabClient(QObject *parent)
     mUploadTimer->setInterval(180);
     mUploadTimer->setSingleShot(true);
     connect(mUploadTimer, &QTimer::timeout, this, &CollabClient::upload);
+
+    mCursorTimer->setInterval(250);
+    connect(mCursorTimer, &QTimer::timeout, this, &CollabClient::sendCursor);
 }
 
 CollabClient::~CollabClient()
@@ -90,14 +126,20 @@ bool CollabClient::join(const QUrl &serverUrl, const QString &code, const QStrin
     mRevision = -1;
     mLastSent = editor->serializeDocument();
     mParticipants.clear();
+    mCursors.clear();
     mJoined = true;
     mConnected = false;
     mPendingLocalChange = false;
+    mCursorUnsupported = false;
+    mLastCursorBody.clear();
+    mLastCursorSentMs = 0;
 
     // The first poll fetches the whole document.  The connected() signal is
     // emitted only after the host actually answers.
     mPollTimer->start();
+    mCursorTimer->start();
     poll();
+    sendCursor();
     return true;
 }
 
@@ -109,6 +151,7 @@ void CollabClient::leave()
     mPendingLocalChange = false;
     mPollTimer->stop();
     mUploadTimer->stop();
+    mCursorTimer->stop();
 
     if (mPollReply)
     {
@@ -120,12 +163,24 @@ void CollabClient::leave()
         mUploadReply->abort();
         mUploadReply = 0;
     }
+    if (mCursorReply)
+    {
+        mCursorReply->abort();
+        mCursorReply = 0;
+    }
 
+    const bool hadCursors = !mCursors.isEmpty();
     mEditor = 0;
     mRevision = -1;
     mLastSent.clear();
+    mLastCursorBody.clear();
+    mLastCursorSentMs = 0;
+    mCursorUnsupported = false;
     mParticipants.clear();
+    mCursors.clear();
 
+    if (hadCursors)
+        emit cursorsChanged(QVector<CollaborationCursor>());
     if (wasConnected)
         emit disconnected();
 }
@@ -221,6 +276,57 @@ void CollabClient::upload()
     connect(mUploadReply, &QNetworkReply::finished, this, &CollabClient::onUploadFinished);
 }
 
+void CollabClient::sendCursor()
+{
+    if (!mJoined || !mEditor || mCursorReply || mCursorUnsupported)
+        return;
+
+    CollaborationCursor cursor;
+    if (!mEditor->localCollaborationCursor(&cursor))
+        return;
+
+    QJsonObject body;
+    body["x"] = cursor.scenePosition.x();
+    body["y"] = cursor.scenePosition.y();
+    body["text"] = cursor.textPosition;
+    body["in_text"] = cursor.inText;
+    body["visible"] = cursor.visible;
+    const QByteArray json = QJsonDocument(body).toJson(QJsonDocument::Compact);
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (json == mLastCursorBody && now - mLastCursorSentMs < 1500)
+        return;
+    mLastCursorBody = json;
+    mLastCursorSentMs = now;
+
+    QNetworkRequest request(endpoint(QStringLiteral("/cursor")));
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    mCursorReply = mNetwork->post(request, json);
+    connect(mCursorReply, &QNetworkReply::finished,
+            this, &CollabClient::onCursorFinished);
+}
+
+void CollabClient::onCursorFinished()
+{
+    QNetworkReply *reply = mCursorReply;
+    mCursorReply = 0;
+    if (!reply)
+        return;
+
+    const int status = reply->attribute(
+                QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (reply->error() != QNetworkReply::NoError &&
+        reply->error() != QNetworkReply::OperationCanceledError &&
+        (status == 403 || status == 404 || status == 405))
+    {
+        // Older hosts do not implement /cursor.  Keep document syncing and
+        // stop wasting requests.
+        mCursorUnsupported = true;
+        mCursorTimer->stop();
+    }
+    reply->deleteLater();
+}
+
 void CollabClient::onPollFinished()
 {
     QNetworkReply *reply = mPollReply;
@@ -257,6 +363,16 @@ void CollabClient::onPollFinished()
     {
         mParticipants = participants;
         emit participantsChanged(mParticipants);
+    }
+
+    if (response.contains("cursors"))
+    {
+        const QVector<CollaborationCursor> cursors = parseCursors(response);
+        if (cursors != mCursors)
+        {
+            mCursors = cursors;
+            emit cursorsChanged(mCursors);
+        }
     }
 
     // While a local edit is queued/in flight, ignore remote snapshots: the

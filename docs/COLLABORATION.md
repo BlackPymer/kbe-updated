@@ -20,6 +20,9 @@ of approaches for the next iteration.
    **Sessions on this network** (UDP discovery) or pastes the link/address
    and code, enters a display name and presses **Join**.
 6. Every participant can edit. Changes are merged and broadcast.
+7. Each participant gets a bright cursor colour and their name is shown next
+   to the pointer. In SCG + SCS projects the same happens for text carets in
+   the SCS panel.
 
 ### Architecture
 
@@ -33,6 +36,7 @@ of approaches for the next iteration.
 │   GET  /info?code=…                                          │
 │   GET  /state?code=…&name=…&since=REV   → snapshot           │
 │   POST /state?code=…&name=…             ← snapshot           │
+│   POST /cursor?code=…&name=…            ← pointer position   │
 │   GET  /join?code=…                     → HTML invite page   │
 └──────────────────────────────────────────────────────────────┘
               ▲                         ▲
@@ -106,6 +110,14 @@ no CRDT and no offline branch merge — see the roadmap.
   `{"unchanged":true}` when the revision did not change, so idle traffic is
   tiny.
 * Publishing is debounced by 180 ms (`POST /state`).
+* Pointer updates use `POST /cursor` at most every 250 ms and are included in
+  every `/state` response. Graph coordinates are scene coordinates, not screen
+  pixels, so each participant can zoom independently. In the SCS panel the
+  cursor is a text position instead. The host assigns each participant a
+  stable bright colour and expires cursors after 6 seconds without updates.
+* The SCS text is regenerated from the merged graph on every participant, so
+  an SCS edit made by one participant is visible in the other participant's
+  SCS panel as well as in the graph.
 * Authentication is the party code in the query string. There are no accounts.
 * The server is single-threaded (Qt event loop), which is fine for a handful
   of editors. Snapshots, not commands, are transferred, so payload size grows
@@ -198,7 +210,8 @@ Recommended mapping for KBE:
   fields (`idtf`, `type_alias`, content) as CRDT registers.
 * Deletions as tombstones (`deleted: true`) rather than removing keys, so
   concurrent edits do not resurrect objects.
-* Presence: a `Y.Awareness` map with name, color, selected UUIDs and cursor.
+* Presence: a `Y.Awareness` map with name, color, selected UUIDs and cursor
+  (the current HTTP protocol already carries name, color and cursor).
 * Persistence: append the Yjs update log to a file/SQLite on the relay.
 
 This is the long-term architecture. The current snapshot protocol is a
@@ -221,8 +234,12 @@ the session has a code (always, in practice).
 
 ### `GET /state?code=CODE&name=NAME&since=REV`
 
-* If `REV` equals the current revision: `{"revision":N,"unchanged":true,"participants":[…]}`.
-* Otherwise: `{"revision":N,"state":"<escaped JSON>","full":true,"participants":[…]}`.
+* If `REV` equals the current revision: `{"revision":N,"unchanged":true,"participants":[…],"cursors":[…]}`.
+* Otherwise: `{"revision":N,"state":"<escaped JSON>","full":true,"participants":[…],"cursors":[…]}`.
+
+`cursors` contains the currently visible participants:
+`[{"name":"Alice","color":"#ff2d95","x":120.5,"y":80.0,"text":-1,"in_text":false}]`.
+`x`/`y` are SCG scene coordinates; `text` is used when `in_text` is true.
 
 The `state` field is the snapshot serialized as a string to avoid double
 escaping issues in some HTTP clients.
@@ -231,9 +248,22 @@ escaping issues in some HTTP clients.
 
 Body: a full snapshot (`application/json`).
 
-Response: `{"revision":N,"state":"<merged snapshot>","participants":[…]}`.
+Response: `{"revision":N,"state":"<merged snapshot>","participants":[…],"cursors":[…]}`.
 The host applies the merged snapshot to its own editor and all guests receive
 it on their next poll.
+
+### `POST /cursor?code=CODE&name=NAME`
+
+Body:
+
+```json
+{"x":120.5,"y":80.0,"text":-1,"in_text":false,"visible":true}
+```
+
+The host assigns and remembers a bright colour per participant, expires
+cursors after 6 seconds without updates and returns
+`{"ok":true,"color":"#ff2d95"}`. SCS carets send `"in_text":true` and a
+character offset in `text`.
 
 ### `GET /join?code=CODE`
 
@@ -255,9 +285,9 @@ portable fallback.
 | Phase | Deliverable | Notes |
 | --- | --- | --- |
 | 1 (done) | LAN party, HTTP snapshots, UDP discovery, invite page, tests | zero external services |
-| 2 | WebSocket transport + TLS, participant presence, reconnect/backoff | one relay endpoint; reuse snapshot merge |
+| 2 | WebSocket transport + TLS, reconnect/backoff | one relay endpoint; reuse snapshot merge |
 | 3 | Operation log + Yjs/Automerge CRDT, offline merge, tombstones | true concurrent editing |
-| 4 | Presence cursors, follow-user, comments, per-object history | requires stable UUIDs (done) |
+| 4 | Follow-user, comments, per-object history | cursors/presence already implemented |
 | 5 | Permissions (view/edit), expiring links, audit log | relay-side tokens |
 | 6 | In-browser viewer/editor via the invite page | optional, large scope |
 

@@ -8,6 +8,9 @@
 
 #include <QtPlugin>
 #include <QIcon>
+#include <QVector>
+
+#include "collaborationcursor.h"
 
 class FileLoaderInterface;
 class FileWriterInterface;
@@ -101,6 +104,25 @@ public:
      * @return true on success.
      */
     virtual bool deserializeDocument(const QByteArray &) { return false; }
+
+    /*! Return the local pointer position for live collaboration.
+     *
+     * Scene coordinates are used for graph editors; text editors report a
+     * character position instead.  The return value tells the collaboration
+     * layer whether the editor supports cursors at all.  Set
+     * `cursor->visible` to false while the pointer is outside the document.
+     */
+    virtual bool localCollaborationCursor(CollaborationCursor *cursor) const
+    {
+        Q_UNUSED(cursor);
+        return false;
+    }
+
+    /*! Show/hide pointers of the other live-session participants. */
+    virtual void setCollaborationCursors(const QVector<CollaborationCursor> &cursors)
+    {
+        Q_UNUSED(cursors);
+    }
 
     /*! Re-apply palette-dependent styling after a theme change. */
     virtual void applyTheme() {}

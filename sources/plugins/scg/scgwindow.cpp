@@ -36,6 +36,8 @@
 #include <QDir>
 #include <QTextStream>
 #include <QSignalBlocker>
+#include <QEvent>
+#include <QMouseEvent>
 
 #include "scs/scspanel.h"
 #include "scs/scsconverter.h"
@@ -92,6 +94,9 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     , mActionScsPanel(0)
     , mUpdatingScs(false)
     , mScsDirty(false)
+    , mLocalCursorVisible(false)
+    , mLocalCursorInText(false)
+    , mLocalCursorText(-1)
     , mStatusBarWidget(0)
     , mStatusMode(0)
     , mStatusStats(0)
@@ -146,6 +151,12 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     mSplitter->setSizes(QList<int>() << 760 << 420);
     connect(mScsPanel, &SCgScsPanel::textEdited,
             this, &SCgWindow::onScsTextEdited);
+    mView->viewport()->installEventFilter(this);
+    if (mScsPanel->editorViewport())
+    {
+        mScsPanel->editorViewport()->setMouseTracking(true);
+        mScsPanel->editorViewport()->installEventFilter(this);
+    }
 
     QVBoxLayout *layout = new QVBoxLayout;
     layout->setContentsMargins(0, 0, 0, 0);
@@ -493,6 +504,86 @@ QIcon SCgWindow::icon() const
 bool SCgWindow::isScsPanelVisible() const
 {
     return mScsPanel && !mScsPanel->isHidden();
+}
+
+bool SCgWindow::localCollaborationCursor(CollaborationCursor *cursor) const
+{
+    if (!cursor)
+        return false;
+
+    cursor->visible = false;
+    cursor->inText = false;
+    cursor->textPosition = -1;
+    cursor->scenePosition = QPointF();
+
+    // While the SCS editor has focus, the text caret is the useful pointer.
+    if (mScsPanel && mScsPanel->isVisible() && mScsPanel->editorHasFocus())
+    {
+        cursor->visible = true;
+        cursor->inText = true;
+        cursor->textPosition = mScsPanel->currentCursorPosition();
+        return true;
+    }
+
+    if (!mLocalCursorVisible)
+        return true;
+
+    if (mLocalCursorInText && mScsPanel && mScsPanel->isVisible())
+    {
+        cursor->visible = true;
+        cursor->inText = true;
+        cursor->textPosition = mLocalCursorText;
+    }
+    else if (!mLocalCursorInText)
+    {
+        cursor->visible = true;
+        cursor->scenePosition = mLocalCursorScene;
+    }
+    return true;
+}
+
+void SCgWindow::setCollaborationCursors(const QVector<CollaborationCursor> &cursors)
+{
+    if (mView)
+        mView->setCollaborationCursors(cursors);
+    if (mScsPanel)
+        mScsPanel->setCollaborationCursors(cursors);
+}
+
+bool SCgWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (mView && watched == mView->viewport())
+    {
+        if (event->type() == QEvent::MouseMove)
+        {
+            QMouseEvent *mouse = static_cast<QMouseEvent*>(event);
+            if (mView->viewport()->rect().contains(mouse->pos()))
+            {
+                mLocalCursorVisible = true;
+                mLocalCursorInText = false;
+                mLocalCursorScene = mView->mapToScene(mouse->pos());
+            }
+        }
+        else if (event->type() == QEvent::Leave && !mLocalCursorInText)
+            mLocalCursorVisible = false;
+    }
+    else if (mScsPanel && watched == mScsPanel->editorViewport())
+    {
+        if (event->type() == QEvent::MouseMove)
+        {
+            QMouseEvent *mouse = static_cast<QMouseEvent*>(event);
+            if (mScsPanel->editorViewport()->rect().contains(mouse->pos()))
+            {
+                mLocalCursorVisible = true;
+                mLocalCursorInText = true;
+                mLocalCursorText = mScsPanel->cursorPositionAt(mouse->pos());
+            }
+        }
+        else if (event->type() == QEvent::Leave && mLocalCursorInText)
+            mLocalCursorVisible = false;
+    }
+
+    return QWidget::eventFilter(watched, event);
 }
 
 void SCgWindow::setScsPanelVisible(bool visible)

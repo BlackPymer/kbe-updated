@@ -59,6 +59,11 @@ public:
     void setGridVisible(bool visible);
     //! @copydoc EditorInterface::setScsPanelVisible
     void setScsPanelVisible(bool visible);
+
+    //! @copydoc EditorInterface::localCollaborationCursor
+    bool localCollaborationCursor(CollaborationCursor *cursor) const;
+    //! @copydoc EditorInterface::setCollaborationCursors
+    void setCollaborationCursors(const QVector<CollaborationCursor> &cursors);
     bool isScsPanelVisible() const;
     //! @copydoc EditorInterface::exportToImage
     bool exportToImage(const QString &fileName);
@@ -89,6 +94,9 @@ protected:
 
     //! React to application palette (theme) changes.
     void changeEvent(QEvent *event);
+
+    //! Track the pointer over the graph and the SCS editor.
+    bool eventFilter(QObject *watched, QEvent *event);
 
     //! @copydoc EditorInterface::toolBar
     QToolBar* toolBar();
@@ -159,6 +167,12 @@ private:
     bool mUpdatingScs;
     //! SCS text changed and has not been written yet
     bool mScsDirty;
+
+    //! Last local pointer position (scene / SCS text coordinates).
+    bool mLocalCursorVisible;
+    bool mLocalCursorInText;
+    QPointF mLocalCursorScene;
+    int mLocalCursorText;
 
     //! Bottom status strip (mode / object count / zoom)
     QWidget *mStatusBarWidget;

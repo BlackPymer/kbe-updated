@@ -6,7 +6,10 @@
 
 #pragma once
 
+#include "interfaces/collaborationcursor.h"
+
 #include <QWidget>
+#include <QVector>
 
 class QLabel;
 class QPlainTextEdit;
@@ -27,6 +30,16 @@ public:
 
     void setError(const QString &error);
     void setStatus(const QString &status);
+
+    //! Paint remote participants' carets and name badges.
+    void setCollaborationCursors(const QVector<CollaborationCursor> &cursors);
+    int remoteCursorCount() const;
+
+    //! Viewport of the text editor (for cursor hit-testing).
+    QWidget *editorViewport() const;
+    int cursorPositionAt(const QPoint &viewportPos) const;
+    int currentCursorPosition() const;
+    bool editorHasFocus() const;
 
 signals:
     //! Emitted after a short idle period, not on every keystroke.

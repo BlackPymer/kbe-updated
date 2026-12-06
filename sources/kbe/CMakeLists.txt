@@ -33,6 +33,7 @@ set(KBE_HEADERS
     collaboration/collabdialog.h
     interfaces/plugininterface.h
     interfaces/editorinterface.h
+    interfaces/collaborationcursor.h
 )
 
 add_executable(${KBE_TARGET}
