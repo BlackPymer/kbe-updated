@@ -80,11 +80,17 @@ QVariant SCgObject::itemChange(GraphicsItemChange change, const QVariant &value)
         if (isSelected())
         {
             mColor = scg_cfg_get_value_color(scg_key_element_color_selected);//QColor(255, 128, 64);
+            if (mTextItem)
+                mTextItem->setDefaultTextColor(
+                    scg_cfg_get_value_color(scg_text_element_color_selected));
             //setCursor(QCursor(Qt::SizeAllCursor));
         }
         else
         {
             mColor = scg_cfg_get_value_color(scg_key_element_color_normal);//QColor(0, 0, 0);
+            if (mTextItem)
+                mTextItem->setDefaultTextColor(
+                    scg_cfg_get_value_color(scg_text_element_color_normal));
             //setCursor(QCursor(Qt::ArrowCursor));
         }
     }

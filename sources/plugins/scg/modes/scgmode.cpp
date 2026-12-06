@@ -160,6 +160,7 @@ void SCgMode::endLineCreation()
     mPathItem = 0;
     mLastLineItem = 0;
     mObjectAtFirstPoint = 0;
+    mScene->notifyDrawingFinished();
 }
 
 void SCgMode::updateLastLine(QPointF mousePos)

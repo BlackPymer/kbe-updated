@@ -168,6 +168,12 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     setLayout(layout);
 
     connect(mScene, &QGraphicsScene::changed, this, [this]() { updateStatusBar(); });
+    connect(mScene, &SCgScene::drawingFinished, this, [this]() {
+        // Collaboration may have deferred a remote snapshot while the user
+        // was drawing.  Re-run the normal change notification so it can be
+        // merged/applied now that the gesture is over.
+        emitEvent(EditorObserverInterface::ContentChanged);
+    });
     connect(mScene, &SCgScene::editModeChanged, this, [this](int) { updateStatusBar(); });
     updateStatusBar();
 
@@ -805,7 +811,7 @@ void SCgWindow::applyTheme()
     const bool dark = palette.color(QPalette::Window).lightness() < 128;
     QColor grid = dark ? QColor(66, 85, 112) : QColor(180, 193, 210);
     grid.setAlpha(255);
-    const QColor normalColor = dark ? QColor(225, 232, 245) : QColor(0, 0, 0);
+    const QColor normalColor = dark ? QColor(205, 219, 240) : QColor(0, 0, 0);
     const QColor selectedColor = dark ? QColor(110, 230, 140) : QColor(0, 193, 43);
     const QColor highlightColor = dark ? QColor(255, 180, 90) : QColor(255, 124, 0);
     // Dark theme: use a pale blue instead of saturated blue, which was hard
@@ -881,10 +887,21 @@ QByteArray SCgWindow::serializeDocument() const
     return mScene ? mScene->serializeState() : QByteArray();
 }
 
+bool SCgWindow::canAcceptRemoteState() const
+{
+    return !mScene || !mScene->isDrawing();
+}
+
 bool SCgWindow::deserializeDocument(const QByteArray &state)
 {
     if (!mScene || state.isEmpty())
         return false;
+
+    // A remote snapshot replaces the scene and would cancel a contour, arrow
+    // or bus that the user is currently drawing.  The collaboration layer
+    // checks canAcceptRemoteState() and merges local changes afterwards.
+    if (mScene->isDrawing())
+        return true;
 
     const QTransform oldTransform = mView->transform();
     const QPointF oldCenter = mView->mapToScene(mView->viewport()->rect().center());

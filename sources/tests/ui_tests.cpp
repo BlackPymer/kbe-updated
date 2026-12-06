@@ -19,6 +19,7 @@
 #include "arrangers/scgarrangergrid.h"
 #include "gwf/gwffilewriter.h"
 #include "scs/scspanel.h"
+#include "scgconfig.h"
 
 #include <QApplication>
 #include <QDialog>
@@ -289,6 +290,46 @@ static void testScsContourProject()
     reopened.close();
 }
 
+static void testSelectedIdentifierUsesSelectedColor()
+{
+    const QPalette oldPalette = QApplication::palette();
+    QPalette dark = oldPalette;
+    dark.setColor(QPalette::Window, QColor(24, 28, 38));
+    dark.setColor(QPalette::Base, QColor(16, 20, 28));
+    dark.setColor(QPalette::WindowText, QColor(220, 228, 240));
+    QApplication::setPalette(dark);
+
+    SCgWindow window("dark-idtf");
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(900, 650);
+    window.show();
+    window.applyTheme();
+
+    SCgScene *scene = window.findChild<SCgScene*>();
+    CHECK(scene != 0, "dark identifier test needs a scene");
+    if (!scene)
+        return;
+
+    SCgNode *node = scene->createSCgNode(QPointF(200, 180));
+    node->setIdtfValue("selected_identifier");
+    QTest::qWait(60);
+    node->setSelected(true);
+    QTest::qWait(60);
+
+    SCgTextItem *text = 0;
+    for (QGraphicsItem *child : node->childItems())
+        if (child->type() == SCgNodeTextItem::Type)
+            text = static_cast<SCgTextItem*>(child);
+    CHECK(text != 0, "selected node must have an identifier item");
+    if (text)
+        CHECK(text->defaultTextColor() ==
+              scg_cfg_get_value_color(scg_text_element_color_selected),
+              "selected identifier must switch to the selection colour");
+
+    window.close();
+    QApplication::setPalette(oldPalette);
+}
+
 static void testScsBlankLineDoesNotReapply()
 {
     SCgScsPanel panel;
@@ -528,6 +569,7 @@ int main(int argc, char *argv[])
 
     window.close();
 
+    testSelectedIdentifierUsesSelectedColor();
     testScsBlankLineDoesNotReapply();
     testGridAlignmentKeepsCanvasGrid();
     testScsProject();

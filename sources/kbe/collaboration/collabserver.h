@@ -137,6 +137,7 @@ private:
     QString mCode;
     QString mPartyName;
     QByteArray mState;
+    QByteArray mHostBaseline;
     int mRevision;
     bool mApplyingRemote;
 

@@ -1,5 +1,19 @@
 # Changelog — KBE Studio fork
 
+## 0.6.3 — dark-theme readability and parallel contour drawing
+
+### Fixed
+
+* Selected identifiers now switch to the selected text colour when the node
+  is selected (the colour change previously only happened on theme reload).
+* Common/binary arrows use the canvas background for their inner stroke
+  instead of hard-coded white, so they no longer become solid white blocks in
+  the dark theme.
+* Remote collaboration snapshots are deferred while the local user is drawing
+  a contour, arrow or bus.  Parallel contour creation no longer cancels the
+  gesture; host-side changes are merged into the latest remote state when the
+  drawing finishes.
+
 ## 0.6.2 — auto-updater migration and same-version rebuilds
 
 ### Fixed

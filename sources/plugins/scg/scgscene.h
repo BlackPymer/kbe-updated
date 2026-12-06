@@ -76,6 +76,12 @@ public:
       */
     EditMode editMode() const;
 
+    //! True while a contour/arrow/bus path is being drawn.
+    bool isDrawing() const;
+
+    //! Emit drawingFinished() from the mode implementation.
+    void notifyDrawingFinished() { emit drawingFinished(); }
+
     /*! Get top most scg-object under point.
         \param point    point to get objects.
         \return Returns pointer to sc.g-object under point. If there are no any
@@ -428,6 +434,8 @@ signals:
       * @param mode New edit mode
       */
     void editModeChanged(int mode);
+    //! Emitted after a contour/arrow/bus path drawing is finished or cancelled.
+    void drawingFinished();
 
 public slots:
     void setIdtfDirtyFlag();

@@ -120,6 +120,11 @@ SCgScene::EditMode SCgScene::editMode() const
     return mMode->mode();
 }
 
+bool SCgScene::isDrawing() const
+{
+    return mMode && mMode->isDrawing();
+}
+
 SCgObject* SCgScene::objectAt(const QPointF &point) const
 {
     QList<QGraphicsItem*> itemList = items(point, Qt::IntersectsItemShape, Qt::DescendingOrder);

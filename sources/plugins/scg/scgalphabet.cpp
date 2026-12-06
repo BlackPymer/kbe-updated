@@ -11,6 +11,7 @@
 
 #include <math.h>
 #include <QApplication>
+#include <QGraphicsScene>
 #include <QPalette>
 
 #define LINE_THIN_WIDTH 2.f
@@ -599,6 +600,16 @@ void SCgAlphabet::paintPair(QPainter *painter, SCgPair *pair)
     pen.setCapStyle(Qt::FlatCap);
     pen.setJoinStyle(Qt::RoundJoin);
 
+    // The inner stroke of binary pairs must match the canvas, not hard-coded
+    // white: on a dark theme white-on-white made common arrows look solid.
+    QColor innerColor = qApp ? qApp->palette().color(QPalette::Base) : Qt::white;
+    if (pair->scene() && pair->scene()->backgroundBrush().style() != Qt::NoBrush)
+    {
+        const QColor sceneBackground = pair->scene()->backgroundBrush().color();
+        if (sceneBackground.isValid())
+            innerColor = sceneBackground;
+    }
+
     // draw all cases
     if (pair->isAccessory())
     {       
@@ -700,13 +711,13 @@ void SCgAlphabet::paintPair(QPainter *painter, SCgPair *pair)
             pen.setWidthF(LINE_FATIN_WIDTH);
             pen.setDashPattern(msPermVarNoAccesDashPattern);
             pen.setDashOffset(20);
-            pen.setColor(QColor(255, 255, 255));
+            pen.setColor(innerColor);
             painter->setPen(pen);
             painter->drawPolyline(&(points[0]), points.size());
         }else
         {
             pen.setWidthF(LINE_FATIN_WIDTH);
-            pen.setColor(Qt::white);
+            pen.setColor(innerColor);
             painter->setPen(pen);
             painter->drawPolyline(&(points[0]), points.size());
 

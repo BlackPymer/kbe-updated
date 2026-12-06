@@ -9,7 +9,7 @@ The portable archives include `tools/kbe_update.py` and a small launcher:
 | macOS | `./update.command` |
 
 Both launchers pass their arguments to the Python script. The script checks
-the rolling GitHub release, compares versions (for example `0.6.1` → `0.6.2`),
+the rolling GitHub release, compares versions (for example `0.6.2` → `0.6.3`),
 downloads the matching ZIP and replaces the installation directory. There is
 no third-party update server: only GitHub releases are used.
 

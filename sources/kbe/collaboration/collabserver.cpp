@@ -52,6 +52,53 @@ QMap<QString, QJsonObject> objectsByUid(const QJsonObject &root)
     return result;
 }
 
+QByteArray mergeSnapshots(const QByteArray &baselineBytes,
+                          const QByteArray &incomingBytes,
+                          const QByteArray &targetBytes,
+                          QString *error)
+{
+    const QJsonDocument incomingDoc = QJsonDocument::fromJson(incomingBytes);
+    const QJsonDocument targetDoc = QJsonDocument::fromJson(targetBytes);
+    const QJsonDocument baselineDoc = QJsonDocument::fromJson(baselineBytes);
+    if (!incomingDoc.isObject() || !targetDoc.isObject() || !baselineDoc.isObject())
+    {
+        if (error)
+            *error = QObject::tr("Malformed collaboration snapshot");
+        return QByteArray();
+    }
+
+    QJsonObject targetRoot = targetDoc.object();
+    if (targetRoot.value("format").toString() != QStringLiteral("kbe-state") ||
+        !targetRoot.value("objects").isArray())
+    {
+        if (error)
+            *error = QObject::tr("Unsupported collaboration snapshot");
+        return QByteArray();
+    }
+
+    QMap<QString, QJsonObject> targetObjects = objectsByUid(targetRoot);
+    const QMap<QString, QJsonObject> incomingObjects =
+            objectsByUid(incomingDoc.object());
+    const QMap<QString, QJsonObject> baselineObjects =
+            objectsByUid(baselineDoc.object());
+
+    for (auto it = incomingObjects.constBegin(); it != incomingObjects.constEnd(); ++it)
+    {
+        if (!baselineObjects.contains(it.key()) ||
+            baselineObjects.value(it.key()) != it.value())
+            targetObjects[it.key()] = it.value();
+    }
+    for (auto it = baselineObjects.constBegin(); it != baselineObjects.constEnd(); ++it)
+        if (!incomingObjects.contains(it.key()))
+            targetObjects.remove(it.key());
+
+    QJsonArray objects;
+    for (const QJsonObject &object : targetObjects)
+        objects.append(object);
+    targetRoot["objects"] = objects;
+    return QJsonDocument(targetRoot).toJson(QJsonDocument::Compact);
+}
+
 } // namespace
 
 CollabServer::CollabServer(QObject *parent)
@@ -94,6 +141,7 @@ bool CollabServer::start(quint16 port, QString *error)
 
     mRevision = 0;
     mState = currentState();
+    mHostBaseline = mState;
     mPeerBaselines.clear();
     mPeers.clear();
     clearPresence();
@@ -336,6 +384,7 @@ void CollabServer::setEditor(EditorInterface *editor)
 {
     mEditor = editor;
     mState = currentState();
+    mHostBaseline = mState;
     if (isRunning() && !mCursorTimer->isActive())
         mCursorTimer->start();
     pollPresence();
@@ -485,8 +534,23 @@ void CollabServer::notifyLocalChange()
     if (state.isEmpty() || state == mState)
         return;
 
-    mState = state;
+    const QByteArray local = state;
+    const QByteArray merged = mergeSnapshots(mHostBaseline, local, mState, 0);
+    mState = merged.isEmpty() ? local : merged;
+    mHostBaseline = mState;
     ++mRevision;
+
+    bool applied = true;
+    if (mEditor && mState != local)
+    {
+        applied = mEditor->canAcceptRemoteState();
+        mApplyingRemote = true;
+        const bool ok = mEditor->deserializeDocument(mState);
+        mApplyingRemote = false;
+        applied = applied && ok;
+    }
+    if (applied)
+        mHostBaseline = mState;
 }
 
 QStringList CollabServer::participants() const
@@ -861,9 +925,12 @@ QByteArray CollabServer::mergePeerState(const QString &name, const QByteArray &s
 
     if (mEditor)
     {
+        const bool canApply = mEditor->canAcceptRemoteState();
         mApplyingRemote = true;
         const bool ok = mEditor->deserializeDocument(merged);
         mApplyingRemote = false;
+        if (ok && canApply)
+            mHostBaseline = merged;
         emit stateApplied(ok);
     }
 

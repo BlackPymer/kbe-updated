@@ -52,6 +52,8 @@ public:
 
     //! @copydoc EditorInterface::deserializeDocument
     bool deserializeDocument(const QByteArray &state);
+    //! @copydoc EditorInterface::canAcceptRemoteState
+    bool canAcceptRemoteState() const;
 
     //! @copydoc EditorInterface::applyTheme
     void applyTheme();

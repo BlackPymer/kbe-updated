@@ -58,7 +58,7 @@ protected:
 
 #define MAJOR   0
 #define MINOR   6
-#define PATCH   2
+#define PATCH   3
 #define REVISION    0
 #define RC      ""
 #define CODENAME    "live"

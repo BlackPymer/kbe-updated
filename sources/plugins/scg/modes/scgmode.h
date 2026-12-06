@@ -52,6 +52,9 @@ public:
     //! @return edit mode corresponding to this handler
     virtual SCgScene::EditMode mode() = 0;
 
+    //! True while the user is drawing a contour, arrow or bus.
+    bool isDrawing() const { return mPathItem != 0; }
+
     //! Activate current event handler. Need to be overridden in subclasses.
     virtual void activate() {return; }
 

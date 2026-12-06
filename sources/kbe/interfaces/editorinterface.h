@@ -105,6 +105,14 @@ public:
      */
     virtual bool deserializeDocument(const QByteArray &) { return false; }
 
+    /*! Whether a remote snapshot can be applied right now.
+     *
+     * Editors that are in the middle of an interactive gesture (for example
+     * drawing a contour with the mouse) return false, so collaboration can
+     * defer the snapshot instead of cancelling the user's gesture.
+     */
+    virtual bool canAcceptRemoteState() const { return true; }
+
     /*! Return the local pointer position for live collaboration.
      *
      * Scene coordinates are used for graph editors; text editors report a
