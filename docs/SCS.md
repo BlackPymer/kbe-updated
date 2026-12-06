@@ -45,13 +45,25 @@ or `View → SCS code panel` (`Ctrl+Shift+S`).
 The converter understands the practical part of SCS used by graph editors:
 
 - level 1: `subject | predicate | object;;`
-- level 2: `a -> b;;`, `a <- b;;`, `a => b;;`, `a <=> b;;`,
-  `-|>`, `</-`, `~>`, `~|>` and the variable `_` forms;
+- level 2 connectors, keeping the OSTIS distinction between them:
+  - `=>` / `<=` — common oriented arc;
+  - `->` / `<-` — positive permanent membership arc;
+  - `<=>` — undirected common edge;
+  - `..>` (`~>`, `%>`), `-|>`, `..|>`, `/>` and their reversed forms for
+    temporal, negative and fuzzy arcs;
+  - `_` prefix/suffix for variable arcs, e.g. `_=>`, `_->`, `<-_`;
+- identifier suffixes from the OSTIS notation: `relation*` (non-role
+  relation), `role'` (role relation) and `parameter^` (parameter/class of
+  classes);
 - level 3 attributes: `a -> c: b;;` and `::`;
 - level 4 continuation: `a -> b; <- c; -> d;;`;
 - aliases `@name = (...)`, `[text]` link content and `"file://..."`;
 - type keynodes (`sc_node_class`, `sc_node_material`, `sc_node_struct`,
-  `sc_node_tuple`, `sc_node_abstract`, `sc_node_role_relation`, ...).
+  `sc_node_tuple`, `sc_node_abstract`, `sc_node_role_relation`,
+  `sc_node_non_role_relation`, ...).
+
+An arrow whose endpoint is another arrow is attached to the middle of that
+arrow, as in the OSTIS SCg notation, rather than to its first or last point.
 
 ## Contours
 
