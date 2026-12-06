@@ -14,6 +14,7 @@
 #include "scgwindow.h"
 #include "scgtypedialog.h"
 
+#include <cmath>
 #include <math.h>
 #include <QUrl>
 #include <QContextMenuEvent>
@@ -31,6 +32,45 @@
 #include <QFontMetrics>
 #include <QPainter>
 #include <QPainterPath>
+
+namespace {
+
+QPointF edgeIntersection(const QPointF &center, const QPointF &target,
+                         const QRectF &rect)
+{
+    const QPointF delta = target - center;
+    if (qFuzzyIsNull(delta.x()) && qFuzzyIsNull(delta.y()))
+        return center;
+
+    qreal tx = 1e12;
+    qreal ty = 1e12;
+    if (delta.x() > 0)
+        tx = (rect.right() - center.x()) / delta.x();
+    else if (delta.x() < 0)
+        tx = (rect.left() - center.x()) / delta.x();
+    if (delta.y() > 0)
+        ty = (rect.bottom() - center.y()) / delta.y();
+    else if (delta.y() < 0)
+        ty = (rect.top() - center.y()) / delta.y();
+
+    const qreal t = qMin(tx, ty);
+    if (!qIsFinite(t) || t < 0)
+        return center;
+    return center + delta * t;
+}
+
+void paintBadge(QPainter *painter, const QRectF &badge,
+                const QString &name, const QColor &color)
+{
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(color);
+    painter->drawRoundedRect(badge, 4, 4);
+    painter->setPen(color.lightnessF() > 0.62 ? QColor("#101418")
+                                              : QColor("#ffffff"));
+    painter->drawText(badge, Qt::AlignCenter, name);
+}
+
+} // namespace
 
 SCgView::SCgView(QWidget *parent, SCgWindow *window) :
     QGraphicsView(parent),
@@ -101,60 +141,96 @@ void SCgView::drawForeground(QPainter *painter, const QRectF &rect)
         return;
 
     const QRect viewportRect = viewport()->rect();
+    const QPointF center = viewportRect.center();
+    const QRectF edgeRect = viewportRect.adjusted(28, 28, -28, -28);
     painter->save();
     // Draw in viewport pixels so cursor names stay readable at every zoom.
     painter->resetTransform();
     painter->setRenderHint(QPainter::Antialiasing, true);
 
+    QFont font = painter->font();
+    font.setBold(true);
+    font.setPointSizeF(9.0);
+    painter->setFont(font);
+    const QFontMetrics metrics(font);
+
     for (const CollaborationCursor &cursor : mCollaborationCursors)
     {
         if (!cursor.visible || cursor.inText)
             continue;
+
         const QPointF point = mapFromScene(cursor.scenePosition);
-        if (!viewportRect.adjusted(-20, -20, 20, 20).contains(point.toPoint()))
-            continue;
-
-        painter->save();
-        painter->translate(point);
-
-        QPainterPath pointer;
-        pointer.moveTo(0, 0);
-        pointer.lineTo(0, 18);
-        pointer.lineTo(4.5, 13.5);
-        pointer.lineTo(7.5, 20);
-        pointer.lineTo(10.5, 18.5);
-        pointer.lineTo(7.5, 12);
-        pointer.lineTo(13, 12);
-        pointer.closeSubpath();
-        painter->setBrush(cursor.color);
-        painter->setPen(QPen(Qt::white, 1.4));
-        painter->drawPath(pointer);
-        painter->restore();
-
-        QFont font = painter->font();
-        font.setBold(true);
-        font.setPointSizeF(9.0);
-        painter->setFont(font);
-        const QFontMetrics metrics(font);
+        const bool onScreen = viewportRect.adjusted(-12, -12, 12, 12)
+                .contains(point.toPoint());
         const QString name = metrics.elidedText(cursor.name, Qt::ElideRight, 180);
         const int width = metrics.horizontalAdvance(name) + 12;
         const int height = metrics.height() + 4;
 
-        QPointF label(point.x() + 2, point.y() + 21);
-        if (label.x() + width > viewportRect.right() - 2)
-            label.setX(viewportRect.right() - width - 2);
-        if (label.y() + height > viewportRect.bottom() - 2)
-            label.setY(point.y() - height - 4);
-        label.setX(qMax<qreal>(2, label.x()));
-        label.setY(qMax<qreal>(2, label.y()));
+        if (onScreen)
+        {
+            painter->save();
+            painter->translate(point);
 
-        const QRectF badge(label, QSizeF(width, height));
-        painter->setPen(Qt::NoPen);
+            QPainterPath pointer;
+            pointer.moveTo(0, 0);
+            pointer.lineTo(0, 18);
+            pointer.lineTo(4.5, 13.5);
+            pointer.lineTo(7.5, 20);
+            pointer.lineTo(10.5, 18.5);
+            pointer.lineTo(7.5, 12);
+            pointer.lineTo(13, 12);
+            pointer.closeSubpath();
+            painter->setBrush(cursor.color);
+            painter->setPen(QPen(Qt::white, 1.4));
+            painter->drawPath(pointer);
+            painter->restore();
+
+            QPointF label(point.x() + 2, point.y() + 21);
+            if (label.x() + width > viewportRect.right() - 2)
+                label.setX(viewportRect.right() - width - 2);
+            if (label.y() + height > viewportRect.bottom() - 2)
+                label.setY(point.y() - height - 4);
+            label.setX(qMax<qreal>(2, label.x()));
+            label.setY(qMax<qreal>(2, label.y()));
+            paintBadge(painter, QRectF(label, QSizeF(width, height)),
+                       name, cursor.color);
+            continue;
+        }
+
+        // The participant is outside the visible area: draw an arrow on the
+        // matching edge and a name badge pointing towards them.
+        QPointF direction = point - center;
+        const qreal length = std::sqrt(direction.x() * direction.x() +
+                                       direction.y() * direction.y());
+        if (length < 1.0)
+            continue;
+        direction /= length;
+
+        const QPointF tip = edgeIntersection(center, point, edgeRect);
+        const QPointF base = tip - direction * 16.0;
+        const QPointF perpendicular(-direction.y(), direction.x());
+
+        QPolygonF arrow;
+        arrow << tip
+              << base + perpendicular * 8.0
+              << base - perpendicular * 8.0;
         painter->setBrush(cursor.color);
-        painter->drawRoundedRect(badge, 4, 4);
-        painter->setPen(cursor.color.lightnessF() > 0.62 ? QColor("#101418")
-                                                        : QColor("#ffffff"));
-        painter->drawText(badge, Qt::AlignCenter, name);
+        painter->setPen(QPen(Qt::white, 1.4));
+        painter->drawPolygon(arrow);
+
+        const QPointF labelCenter = tip - direction * (22.0 + height / 2.0);
+        QRectF badge(labelCenter.x() - width / 2.0,
+                     labelCenter.y() - height / 2.0,
+                     width, height);
+        if (badge.left() < 2)
+            badge.moveLeft(2);
+        if (badge.right() > viewportRect.right() - 2)
+            badge.moveRight(viewportRect.right() - 2);
+        if (badge.top() < 2)
+            badge.moveTop(2);
+        if (badge.bottom() > viewportRect.bottom() - 2)
+            badge.moveBottom(viewportRect.bottom() - 2);
+        paintBadge(painter, badge, name, cursor.color);
     }
     painter->restore();
 }

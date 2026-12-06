@@ -22,7 +22,8 @@ of approaches for the next iteration.
 6. Every participant can edit. Changes are merged and broadcast.
 7. Each participant gets a bright cursor colour and their name is shown next
    to the pointer. In SCG + SCS projects the same happens for text carets in
-   the SCS panel.
+   the SCS panel. Cursors outside your view are indicated by an edge arrow
+   and a coloured dot on the minimap.
 
 ### Architecture
 

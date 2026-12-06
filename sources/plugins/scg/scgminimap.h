@@ -6,7 +6,10 @@
 
 #pragma once
 
+#include "interfaces/collaborationcursor.h"
+
 #include <QGraphicsView>
+#include <QVector>
 
 class SCgView;
 
@@ -24,6 +27,10 @@ public:
     explicit SCgMinimap(SCgView *view, QWidget *parent = 0);
 
     virtual ~SCgMinimap();
+
+    //! Draw the pointers of other live-session participants.
+    void setCollaborationCursors(const QVector<CollaborationCursor> &cursors);
+    int remoteCursorCount() const;
 protected:
     void resizeEvent(QResizeEvent *event);
 
@@ -33,6 +40,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event);
 
     void drawBackground (QPainter* painter, const QRectF & rect);
+    void drawForeground(QPainter *painter, const QRectF &rect);
 
     signals:
 
@@ -46,6 +54,7 @@ private:
     SCgView* mView;
     //TODO: Better subclass QRubberBand and set its own palette(green) instead.
     QRubberBand* mMarker;
+    QVector<CollaborationCursor> mCollaborationCursors;
 };
 
 

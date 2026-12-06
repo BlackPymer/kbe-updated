@@ -16,6 +16,7 @@
 #include <QDragMoveEvent>
 #include <QRubberBand>
 #include <QPaintEvent>
+#include <QPainter>
 
 SCgMinimap::SCgMinimap(SCgView *view, QWidget *parent) :
     QGraphicsView(parent),
@@ -77,6 +78,24 @@ void SCgMinimap::updateViewedArea(int val)
     QRectF maxSize = QRectF(mapFromScene(sceneR.topLeft()), mapFromScene(sceneR.bottomRight()));
     QRectF resultRect = maxSize & QRectF(topLeft, bottomRight);
     mMarker->setGeometry(resultRect.toRect());
+    update();
+}
+
+void SCgMinimap::setCollaborationCursors(const QVector<CollaborationCursor> &cursors)
+{
+    if (mCollaborationCursors == cursors)
+        return;
+    mCollaborationCursors = cursors;
+    viewport()->update();
+}
+
+int SCgMinimap::remoteCursorCount() const
+{
+    int count = 0;
+    for (const CollaborationCursor &cursor : mCollaborationCursors)
+        if (cursor.visible && !cursor.inText)
+            ++count;
+    return count;
 }
 
 
@@ -114,4 +133,37 @@ void SCgMinimap::drawBackground ( QPainter * painter, const QRectF & rect )
 {
     Q_UNUSED(rect);
     painter->drawRect(mView->sceneRect());
+}
+
+void SCgMinimap::drawForeground(QPainter *painter, const QRectF &rect)
+{
+    QGraphicsView::drawForeground(painter, rect);
+    if (mCollaborationCursors.isEmpty() || !painter)
+        return;
+
+    const QRect viewportRect = viewport()->rect().adjusted(3, 3, -3, -3);
+    painter->save();
+    painter->resetTransform();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    for (const CollaborationCursor &cursor : mCollaborationCursors)
+    {
+        if (!cursor.visible || cursor.inText)
+            continue;
+
+        QPointF point = mapFromScene(cursor.scenePosition);
+        point.setX(qBound<qreal>(viewportRect.left() + 5,
+                                 point.x(), viewportRect.right() - 5));
+        point.setY(qBound<qreal>(viewportRect.top() + 5,
+                                 point.y(), viewportRect.bottom() - 5));
+
+        painter->setPen(QPen(Qt::white, 1.5));
+        painter->setBrush(cursor.color);
+        painter->drawEllipse(point, 4.5, 4.5);
+        painter->setPen(QPen(cursor.color.lighter(150), 1.0));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawEllipse(point, 7.0, 7.0);
+    }
+
+    painter->restore();
 }

@@ -548,6 +548,8 @@ void SCgWindow::setCollaborationCursors(const QVector<CollaborationCursor> &curs
         mView->setCollaborationCursors(cursors);
     if (mScsPanel)
         mScsPanel->setCollaborationCursors(cursors);
+    if (mMinimap)
+        mMinimap->setCollaborationCursors(cursors);
 }
 
 bool SCgWindow::eventFilter(QObject *watched, QEvent *event)

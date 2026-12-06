@@ -5,6 +5,7 @@
 
 #include "scgwindow.h"
 #include "scgview.h"
+#include "scgminimap.h"
 #include "scs/scspanel.h"
 #include "collaboration/collabserver.h"
 #include "collaboration/collabclient.h"
@@ -111,7 +112,9 @@ int main(int argc, char *argv[])
     // coordinates by the editor and rendered by the other participant.
     SCgView *hostView = hostWindow.findChild<SCgView*>();
     SCgView *guestView = guestWindow.findChild<SCgView*>();
+    SCgMinimap *guestMinimap = guestWindow.findChild<SCgMinimap*>();
     CHECK(hostView && guestView, "both windows must expose a graph view");
+    CHECK(guestMinimap, "the guest window must expose a minimap");
 
     QMouseEvent hostMove(QEvent::MouseMove, QPointF(180, 140),
                          Qt::NoButton, Qt::NoButton, Qt::NoModifier);
@@ -131,6 +134,38 @@ int main(int argc, char *argv[])
     CHECK(foundHostCursor, "guest must receive the host cursor under its name");
     if (qEnvironmentVariableIsSet("KBE_CURSOR_SHOT"))
         guestView->grab().save(qEnvironmentVariable("KBE_CURSOR_SHOT"));
+    if (guestMinimap)
+    {
+        CHECK(guestMinimap->remoteCursorCount() >= 1,
+              "the minimap must mark remote participant cursors");
+        if (qEnvironmentVariableIsSet("KBE_CURSOR_MINIMAP_SHOT"))
+            guestMinimap->grab().save(qEnvironmentVariable("KBE_CURSOR_MINIMAP_SHOT"));
+    }
+
+    // Force the host cursor outside the guest viewport to exercise the edge
+    // arrow.  The cursor remains inside the scene, so the minimap still shows
+    // its point.
+    if (qEnvironmentVariableIsSet("KBE_CURSOR_EDGE_SHOT") && guestView)
+    {
+        QPointF hostPoint;
+        for (const CollaborationCursor &cursor : guestView->collaborationCursors())
+            if (cursor.name == "Host")
+                hostPoint = cursor.scenePosition;
+        const QRectF oldSceneRect = guestView->sceneRect();
+        guestView->setSceneRect(oldSceneRect.adjusted(-3000, -3000, 3000, 3000));
+        guestView->setTransform(QTransform::fromScale(4.0, 4.0));
+        guestView->centerOn(hostPoint + QPointF(1200, 1200));
+        if (guestMinimap)
+            guestMinimap->hide();
+        waitFor(150);
+        guestWindow.grab().save(qEnvironmentVariable("KBE_CURSOR_EDGE_SHOT"));
+        guestView->resetTransform();
+        guestView->setSceneRect(oldSceneRect);
+        guestView->centerOn(hostPoint);
+        if (guestMinimap)
+            guestMinimap->show();
+        waitFor(100);
+    }
 
     QMouseEvent guestMove(QEvent::MouseMove, QPointF(260, 200),
                           Qt::NoButton, Qt::NoButton, Qt::NoModifier);

@@ -1,5 +1,16 @@
 # Changelog — KBE Studio fork
 
+## 0.6.1 — off-screen participant cursors
+
+### Added
+
+* When another participant's cursor is outside the visible part of the
+  canvas, an arrow is drawn on the matching viewport edge, pointing towards
+  the cursor and labelled with the participant's name.
+* Remote participant cursors are marked with coloured dots on the minimap,
+  including cursors outside the current view. Points outside the scene are
+  clamped to the minimap edge instead of disappearing.
+
 ## 0.6.0 — live cursors for online sessions
 
 ### Added
