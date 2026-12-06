@@ -5,9 +5,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
-VERSION="0.5.0"
-REVISION="r15"
-NAME="KBE-Studio-${VERSION}-${REVISION}-linux-x86_64"
+VERSION="0.5.1"
+NAME="KBE-Studio-${VERSION}-linux-x86_64"
 DIST="$ROOT/dist/$NAME"
 QTPLUGINS="/usr/lib/x86_64-linux-gnu/qt5/plugins"
 
@@ -123,7 +122,6 @@ cat > "$DIST/build-info.json" <<EOF
 {
   "product": "KBE Studio",
   "version": "$VERSION",
-  "revision": "$REVISION",
   "platform": "linux-x86_64",
   "commit": "$COMMIT",
   "repository": "BlackPymer/kbe-updated"
@@ -149,7 +147,7 @@ EOF
 chmod +x "$DIST/update.sh"
 
 cat > "$DIST/README.txt" <<'EOF'
-KBE Studio 0.5.0 (build r15) — Linux x86_64
+KBE Studio 0.5.1 — Linux x86_64
 ==========================================
 
 Платформа: Linux x86_64 (собрано на Ubuntu 24.04, glibc 2.39).

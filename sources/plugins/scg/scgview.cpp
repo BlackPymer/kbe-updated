@@ -56,7 +56,6 @@ SCgView::SCgView(QWidget *parent, SCgWindow *window) :
     setRenderHint(QPainter::Antialiasing);
     setTransformationAnchor(AnchorUnderMouse);
     setResizeAnchor(AnchorViewCenter);
-    setOptimizationFlag(DontAdjustForAntialiasing);
     setDragMode(QGraphicsView::RubberBandDrag);
     setAcceptDrops(true);
     connect(mWindow->undoStack(), SIGNAL(indexChanged(int)), this, SLOT(updateActionsState(int)) );

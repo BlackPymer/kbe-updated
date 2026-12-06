@@ -12,6 +12,8 @@
 #include "scgpair.h"
 #include "scgbus.h"
 #include "scgcontour.h"
+#include "scgtextitem.h"
+#include "scgnodetextitem.h"
 #include "scgpointgraphicsitem.h"
 #include "gwf/gwffilewriter.h"
 
@@ -161,6 +163,51 @@ static void testScsOldGwfImport()
               "legacy GWF buses must survive the SCS round trip");
     }
     reopened.close();
+}
+
+static void testScsAnonymousEndpoint()
+{
+    SCgWindow window("scs-anonymous");
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(1000, 700);
+    window.show();
+
+    const QString source = QDir(QCoreApplication::applicationDirPath())
+            .absoluteFilePath(QStringLiteral("../../example/ru/space/sun_system.gwf"));
+    if (QFile::exists(source))
+        CHECK(window.loadFromFile(source), "bus graph must load before SCS edit");
+    else
+        CHECK(window.deserializeDocument(twoNodePairState()),
+              "existing graph must load before SCS edit");
+
+    QPlainTextEdit *editor = window.findChild<QPlainTextEdit*>("scsEditor");
+    CHECK(editor != 0, "SCS editor must exist");
+    if (!editor)
+        return;
+
+    // Reproduce the crash report: typing a triple with an anonymous object
+    // into a document that already contains graph objects and type lines.
+    // Intermediate prefixes matter too: the panel applies the text after a
+    // short pause, so `creation =>` and `creation => ...` are applied as well.
+    const QString base = editor->toPlainText();
+    const QString typed = QStringLiteral("creation => ...;;\n");
+    const int risky[] = { 12, 13, 14, 15, 16, 17, 18 };
+    for (int length : risky)
+    {
+        editor->setPlainText(base + typed.left(length));
+        QTest::qWait(420);
+    }
+
+    SCgScene *scene = window.findChild<SCgScene*>();
+    CHECK(scene != 0, "SCS editor must be connected to a scene");
+    if (scene)
+    {
+        CHECK(countObjects(scene, SCgNode::Type) > 0,
+              "SCS anonymous endpoint must leave a valid graph");
+        CHECK(countObjects(scene, SCgPair::Type) >= 1,
+              "SCS anonymous endpoint must leave a valid arrow");
+    }
+    window.close();
 }
 
 static void testScsContourProject()
@@ -400,6 +447,7 @@ int main(int argc, char *argv[])
     testScsProject();
     testScsOldGwfImport();
     testScsContourProject();
+    testScsAnonymousEndpoint();
 
     // Visual regression helper: drag a node and capture the canvas when
     // KBE_UI_DRAG_SHOT is set (used to check for paint trails).
@@ -424,12 +472,38 @@ int main(int argc, char *argv[])
         {
             dragNode->setSelected(true);
             const QPoint from = dragView->mapFromScene(dragNode->scenePos());
-            const QPoint to = from + QPoint(260, 120);
+            const QPoint delta(260, 120);
             QTest::mousePress(dragView->viewport(), Qt::LeftButton, Qt::NoModifier, from);
-            QTest::mouseMove(dragView->viewport(), to, 80);
-            QTest::mouseRelease(dragView->viewport(), Qt::LeftButton, Qt::NoModifier, to);
-            QTest::qWait(80);
+            for (int step = 1; step <= 12; ++step)
+            {
+                const QPoint to = from + delta * step / 12;
+                QTest::mouseMove(dragView->viewport(), to, 18);
+                QTest::qWait(18);
+            }
             dragView->grab().save(qEnvironmentVariable("KBE_UI_DRAG_SHOT"));
+            QTest::mouseRelease(dragView->viewport(), Qt::LeftButton, Qt::NoModifier,
+                                from + delta);
+
+            SCgTextItem *textItem = 0;
+            for (QGraphicsItem *child : dragNode->childItems())
+                if (child->type() == SCgNodeTextItem::Type)
+                    textItem = static_cast<SCgTextItem*>(child);
+            if (textItem)
+            {
+                const QPoint textFrom = dragView->mapFromScene(
+                    textItem->sceneBoundingRect().center());
+                const QPoint textDelta(160, -90);
+                QTest::mousePress(dragView->viewport(), Qt::LeftButton,
+                                  Qt::NoModifier, textFrom);
+                for (int step = 1; step <= 10; ++step)
+                    QTest::mouseMove(dragView->viewport(),
+                                     textFrom + textDelta * step / 10, 20);
+                QTest::mouseRelease(dragView->viewport(), Qt::LeftButton,
+                                    Qt::NoModifier, textFrom + textDelta);
+                QTest::qWait(120);
+                dragView->grab().save(qEnvironmentVariable("KBE_UI_DRAG_SHOT") +
+                                      QStringLiteral(".text.png"));
+            }
         }
         dragWindow.close();
     }

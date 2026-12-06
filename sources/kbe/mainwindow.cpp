@@ -87,7 +87,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(mTabWidget, SIGNAL(currentChanged(int)), this, SLOT(onUpdateMenu()));
 
     mWelcome = new WelcomeWidget(this);
-    mWelcome->setVersion(VERSION.toString() + " · " + BUILD_REVISION);
+    mWelcome->setVersion(VERSION.toString());
     connect(mWelcome, &WelcomeWidget::newDocumentRequested, this, &MainWindow::onFileNew);
     connect(mWelcome, &WelcomeWidget::openDocumentRequested, this, [this]() { onFileOpen(); });
     connect(mWelcome, &WelcomeWidget::collaborationRequested, this, &MainWindow::onCollaboration);
@@ -696,12 +696,12 @@ void MainWindow::updateWindowTitle()
 
     if (window != 0)
     {
-        setWindowTitle(tr("%1 — KBE Studio %2 %3")
-                       .arg(mTabWidget->tabTextFor(window), VERSION_STR, BUILD_REVISION));
+        setWindowTitle(tr("%1 — KBE Studio %2")
+                       .arg(mTabWidget->tabTextFor(window), VERSION_STR));
     }else
     {
-        setWindowTitle(tr("KBE Studio %1 %2 — knowledge base editor")
-                       .arg(VERSION_STR, BUILD_REVISION));
+        setWindowTitle(tr("KBE Studio %1 — knowledge base editor")
+                       .arg(VERSION_STR));
     }
 }
 

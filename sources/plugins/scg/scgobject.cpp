@@ -127,9 +127,25 @@ QVariant SCgObject::itemChange(GraphicsItemChange change, const QVariant &value)
         }
     }
 
+    // Repaint the old area of the object and its children before the move.
+    // QGraphicsView's bounding-rect update mode does not always include a
+    // child identifier that lies outside the parent, which left blue text
+    // trails while dragging nodes or identifiers.
+    if (scene() && change == QGraphicsItem::ItemPositionChange)
+    {
+        scene()->update(sceneBoundingRect());
+        for (QGraphicsItem *child : childItems())
+            scene()->update(child->sceneBoundingRect());
+    }
+
     // Position changed
-    if (scene() && change == QGraphicsItem::ItemPositionHasChanged )
+    if (scene() && change == QGraphicsItem::ItemPositionHasChanged)
+    {
         updateConnected();
+        scene()->update(sceneBoundingRect());
+        for (QGraphicsItem *child : childItems())
+            scene()->update(child->sceneBoundingRect());
+    }
 
     return QGraphicsItem::itemChange(change, value);
 }

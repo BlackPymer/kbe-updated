@@ -427,6 +427,90 @@ static void testScsPreservesExistingLayout()
           "applying SCS must keep existing node positions");
 }
 
+static void testScsEdgeKindsAndSuffixes()
+{
+    const QString text = QStringLiteral(
+        "a => b;;\n"
+        "c -> d;;\n"
+        "e <=> f;;\n"
+        "relation* -> role';;\n"
+        "parameter^ -> value;;\n");
+
+    const Scs::Document document = Scs::Converter::parse(text);
+    CHECK(document.errors.isEmpty(), "edge-kind SCS must parse");
+
+    QUndoStack undo;
+    SCgScene scene(&undo);
+    QString error;
+    CHECK(Scs::Converter::apply(&scene, document, &error),
+          qPrintable(QString("edge-kind SCS apply failed: %1").arg(error)));
+
+    const auto pairType = [&scene](const QString &beginIdtf) -> QString {
+        for (QGraphicsItem *item : scene.items())
+        {
+            if (item->type() != SCgPair::Type)
+                continue;
+            SCgPair *pair = static_cast<SCgPair*>(item);
+            SCgNode *begin = qgraphicsitem_cast<SCgNode*>(pair->beginObject());
+            if (begin && begin->idtfValue() == beginIdtf)
+                return pair->typeAlias();
+        }
+        return QString();
+    };
+
+    CHECK(pairType("a") == "pair/const/-/-/orient",
+          "=> must be a common oriented arc");
+    CHECK(pairType("c") == "pair/const/pos/perm/orient/accessory",
+          "-> must be a membership arc");
+    CHECK(pairType("e") == "pair/const/-/-/noorien",
+          "<=> must be an undirected common edge");
+    CHECK(pairType("relation*") == "pair/const/pos/perm/orient/accessory",
+          "suffix inference must not change the arrow kind");
+
+    SCgNode *relation = findNodeByIdtf(scene, "relation*");
+    SCgNode *role = findNodeByIdtf(scene, "role'");
+    SCgNode *parameter = findNodeByIdtf(scene, "parameter^");
+    CHECK(relation && relation->typeAlias() == "node/const/relation",
+          "* suffix must create a non-role relation node");
+    CHECK(role && role->typeAlias() == "node/const/role",
+          "' suffix must create a role relation node");
+    CHECK(parameter && parameter->typeAlias() == "node/const/group",
+          "^ suffix must create a parameter/class node");
+
+    const QString regenerated = Scs::Converter::generate(&scene);
+    CHECK(regenerated.contains("a => b;;"),
+          "=> must round-trip as =>, not as ->");
+    CHECK(regenerated.contains("c -> d;;"),
+          "-> must round-trip as ->");
+    CHECK(regenerated.contains("e <=> f;;"),
+          "<=> must round-trip as <=>");
+}
+
+static void testArrowToEdgeUsesMiddle()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+
+    SCgNode *a = scene.createSCgNode(QPointF(100, 100));
+    a->setIdtfValue("a");
+    SCgNode *b = scene.createSCgNode(QPointF(400, 100));
+    b->setIdtfValue("b");
+    SCgNode *c = scene.createSCgNode(QPointF(250, 320));
+    c->setIdtfValue("c");
+
+    SCgPair *base = scene.createSCgPair(a, b, QVector<QPointF>());
+    base->setPoints(QVector<QPointF>() << QPointF(100, 100) << QPointF(400, 100));
+
+    SCgPair *arrow = scene.createSCgPair(c, base, QVector<QPointF>());
+    CHECK(arrow->endObject() == base, "arrow must point to the edge");
+    CHECK(qAbs(arrow->endDot() - 0.5f) < 0.001f,
+          "an arrow to an edge must use the edge midpoint");
+
+    const QPointF end = arrow->scenePoints().last();
+    CHECK(pointsClose(end, QPointF(250, 100), 1.0),
+          "arrow to an edge must end at the middle, not the edge endpoint");
+}
+
 static void testScsPreservesContours()
 {
     QUndoStack undo;
@@ -743,6 +827,8 @@ int main(int argc, char *argv[])
     testIdentifiersCompatibleWithKbe04();
     testScsRoundTrip();
     testScsPreservesExistingLayout();
+    testScsEdgeKindsAndSuffixes();
+    testArrowToEdgeUsesMiddle();
     testScsPreservesContours();
     testScsPreservesBuses();
     testScsLevel4AndContent();

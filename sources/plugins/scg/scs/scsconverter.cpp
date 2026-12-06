@@ -274,7 +274,10 @@ QString keynodeType(const QString &idtf)
         {"sc_node_tuple", "node/const/tuple"},
         {"sc_node_role_relation", "node/const/role"},
         {"sc_node_norole_relation", "node/const/relation"},
+        {"sc_node_non_role_relation", "node/const/relation"},
         {"sc_node_abstract", "node/const/abstract"},
+        {"sc_node_structure", "node/const/struct"},
+        {"sc_node_superclass", "node/const/group"},
         {"sc_node_not_relation", "node/const/group"},
         {"sc_node_not_binary_tuple", "node/const/tuple"},
         {"sc_link", "node/const/general"}
@@ -290,7 +293,7 @@ QString typeToKeynode(const QString &alias)
         {"node/const/struct", "sc_node_struct"},
         {"node/const/tuple", "sc_node_tuple"},
         {"node/const/role", "sc_node_role_relation"},
-        {"node/const/relation", "sc_node_norole_relation"},
+        {"node/const/relation", "sc_node_non_role_relation"},
         {"node/const/abstract", "sc_node_abstract"}
     };
     return map.value(alias);
@@ -310,22 +313,34 @@ QString pairTypeFromLevel1(const QString &predicate)
 
 QString pairTypeForOp(const QString &op, bool variable)
 {
+    QString base = op;
+    if (base.startsWith(QLatin1Char('_')))
+        base.remove(0, 1);
+    if (base.endsWith(QLatin1Char('_')))
+        base.chop(1);
+
     const QString prefix = variable ? QStringLiteral("pair/var/") : QStringLiteral("pair/const/");
-    if (op == QLatin1String("<>") || op == QLatin1String("<=>"))
+    if (base == QLatin1String("<>") || base == QLatin1String("<=>"))
         return prefix + QStringLiteral("-/-/noorien");
-    if (op == QLatin1String("->") || op == QLatin1String("<-"))
+    // `=>`/`<=` is a common arc, while `->`/`<-` is a membership arc.
+    if (base == QLatin1String("=>") || base == QLatin1String("<="))
+        return prefix + QStringLiteral("-/-/orient");
+    if (base == QLatin1String("->") || base == QLatin1String("<-"))
         return prefix + QStringLiteral("pos/perm/orient/accessory");
-    if (op == QLatin1String("=>") || op == QLatin1String("<="))
-        return prefix + QStringLiteral("pos/perm/orient/accessory");
-    if (op == QLatin1String("-|>") || op == QLatin1String("<|-"))
+    if (base == QLatin1String("-|>") || base == QLatin1String("<|-"))
         return prefix + QStringLiteral("neg/perm/orient/accessory");
-    if (op == QLatin1String("-/>") || op == QLatin1String("</-"))
+    if (base == QLatin1String("/>") || base == QLatin1String("</") ||
+        base == QLatin1String("-/>") || base == QLatin1String("</-"))
         return prefix + QStringLiteral("fuz/perm/orient/accessory");
-    if (op == QLatin1String("~>") || op == QLatin1String("<~"))
+    if (base == QLatin1String("..>") || base == QLatin1String("<..") ||
+        base == QLatin1String("~>") || base == QLatin1String("<~") ||
+        base == QLatin1String("%>") || base == QLatin1String("<%"))
         return prefix + QStringLiteral("pos/temp/orient/accessory");
-    if (op == QLatin1String("~|>") || op == QLatin1String("<|~"))
+    if (base == QLatin1String("..|>") || base == QLatin1String("<|..") ||
+        base == QLatin1String("~|>") || base == QLatin1String("<|~") ||
+        base == QLatin1String("%|>") || base == QLatin1String("<|%"))
         return prefix + QStringLiteral("neg/temp/orient/accessory");
-    if (op == QLatin1String("~/>") || op == QLatin1String("</~"))
+    if (base == QLatin1String("../>") || base == QLatin1String("</.."))
         return prefix + QStringLiteral("fuz/temp/orient/accessory");
     return prefix + QStringLiteral("pos/perm/orient/accessory");
 }
@@ -340,24 +355,28 @@ PairOp pairOpForType(const QString &typeAlias)
 
     PairOp result;
     result.variable = variable;
-    result.op = QStringLiteral("->");
+    result.op = QStringLiteral("=>");
 
     if (orient == QLatin1String("noorien"))
-        result.op = QStringLiteral("<>");
+        result.op = QStringLiteral("<=>");
+    else if (pos == QLatin1String("pos") && perm == QLatin1String("perm"))
+        result.op = QStringLiteral("->");
     else if (pos == QLatin1String("neg") && perm == QLatin1String("perm"))
         result.op = QStringLiteral("-|>");
     else if (pos == QLatin1String("fuz") && perm == QLatin1String("perm"))
-        result.op = QStringLiteral("-/>");
+        result.op = QStringLiteral("/>");
     else if (pos == QLatin1String("pos") && perm == QLatin1String("temp"))
-        result.op = QStringLiteral("~>");
+        result.op = QStringLiteral("..>");
     else if (pos == QLatin1String("neg") && perm == QLatin1String("temp"))
-        result.op = QStringLiteral("~|>");
+        result.op = QStringLiteral("..|>");
     else if (pos == QLatin1String("fuz") && perm == QLatin1String("temp"))
-        result.op = QStringLiteral("~/>");
+        result.op = QStringLiteral("../>");
+    else if (pos == QLatin1String("pos"))
+        result.op = QStringLiteral("->");
     else if (pos == QLatin1String("neg"))
         result.op = QStringLiteral("-|>");
     else if (pos == QLatin1String("fuz"))
-        result.op = QStringLiteral("-/>");
+        result.op = QStringLiteral("/>");
 
     if (variable)
         result.op.prepend(QLatin1Char('_'));
@@ -603,6 +622,29 @@ private:
         else
             idtf = normalizeIdtf(idtf);
 
+        // OSTIS simple-identifier suffixes: * non-role relation, ' role
+        // relation, ^ parameter (class of classes).
+        if (!idtf.isEmpty() &&
+            (typeAlias.isEmpty() || typeAlias == QLatin1String("node/const/general")))
+        {
+            const QChar last = idtf.at(idtf.size() - 1);
+            QString suffixType;
+            if (last == QLatin1Char('*'))
+                suffixType = QStringLiteral("node/const/relation");
+            else if (last == QLatin1Char('\'') || last == QChar(0x2019))
+                suffixType = QStringLiteral("node/const/role");
+            else if (last == QLatin1Char('^'))
+                suffixType = QStringLiteral("node/const/group");
+
+            if (!suffixType.isEmpty())
+            {
+                if (idtf.startsWith(QLatin1Char('_')))
+                    suffixType.replace(QLatin1String("node/const/"),
+                                       QLatin1String("node/var/"));
+                typeAlias = suffixType;
+            }
+        }
+
         // Type keynodes describe the type of another node; they are not
         // ordinary graph nodes and must not appear in the resulting scene.
         if (typeAlias.isEmpty() &&
@@ -620,10 +662,14 @@ private:
     bool findOperator(const QString &text, int &position, QString &op) const
     {
         static const QStringList operators = {
-            "_<=>", "_<>", "_<=", "_=>", "_<-", "_->", "_<|-", "_-|>",
-            "_</-", "_-/>", "_<~", "_~>", "_<|~", "_~|>", "_</~", "_~/>",
-            "<=>", "<|-", "-|>", "</-", "-/>", "<|~", "~|>", "</~", "~/>",
-            "<>", "<=", "=>", "<-", "->", "<~", "~>", "<", ">"
+            "_<=>", "_..|>", "_<|..", "_%|>", "_<|%", "_..>", "_<..",
+            "_~>", "_<~", "_%>", "_<%", "_/>", "_</", "_../>", "_</..",
+            "_-|>", "_<|-", "_->", "_<-", "_=>", "_<=", "_<>",
+            "<|-_", "<|.._", "<.._", "<|~_", "<~_", "<|%_", "<%_", "<-_",
+            "<=>", "..|>", "<|..", "%|>", "<|%", "<|-", "-|>",
+            "</-", "-/>", "</~", "~/>", "../>", "</..", "..>", "<..",
+            "~>", "<~", "%>", "<%", "/>", "</", "=>", "<=", "->", "<-",
+            "<>", "<", ">"
         };
 
         int square = 0, round = 0, brace = 0;
@@ -685,13 +731,16 @@ private:
     Element parseTripleWithSubject(const Element &subject, const QString &op,
                                    const QString &objectAndAttrs)
     {
-        const bool reverse = op.endsWith(QLatin1Char('<')) ||
-                op.endsWith(QLatin1String("<|-")) ||
-                op.endsWith(QLatin1String("</-")) ||
-                op.endsWith(QLatin1String("<~")) ||
-                op.endsWith(QLatin1String("<|~")) ||
-                op.endsWith(QLatin1String("</~"));
-        const bool variable = op.startsWith(QLatin1Char('_'));
+        QString opBase = op;
+        if (opBase.startsWith(QLatin1Char('_')))
+            opBase.remove(0, 1);
+        if (opBase.endsWith(QLatin1Char('_')))
+            opBase.chop(1);
+
+        const bool reverse = opBase.startsWith(QLatin1Char('<')) &&
+                opBase != QLatin1String("<=>");
+        const bool variable = op.startsWith(QLatin1Char('_')) ||
+                op.endsWith(QLatin1Char('_'));
 
         QString objectText = objectAndAttrs.trimmed();
         QVector<QString> attributes;
@@ -1256,6 +1305,7 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
                 .arg(reinterpret_cast<quintptr>(end))
                 .arg(spec.typeAlias);
         SCgPair *pair = 0;
+        bool created = false;
         if (oldPairsBySignature.contains(signature) &&
             !oldPairsBySignature[signature].isEmpty())
         {
@@ -1264,9 +1314,25 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
         }
         else
         {
-            pair = scene->createSCgPair(begin, end, QVector<QPointF>());
+            pair = scene->createSCgPair(
+                begin, end,
+                QVector<QPointF>() << begin->scenePos() << end->scenePos());
+            created = true;
         }
         pair->setTypeAlias(spec.typeAlias);
+        if (created)
+        {
+            const auto middleDot = [](SCgObject *object) -> float {
+                if (!object || object->type() != SCgPair::Type)
+                    return 0.f;
+                const int segments = static_cast<SCgPair*>(object)->points().size() - 1;
+                return segments > 0 ? float(segments) / 2.f : 0.5f;
+            };
+            if (begin->type() == SCgPair::Type)
+                pair->setBeginDot(middleDot(begin));
+            if (end->type() == SCgPair::Type)
+                pair->setEndDot(middleDot(end));
+        }
         pairsByKey.insert(key, pair);
         resolving.remove(key);
         return pair;

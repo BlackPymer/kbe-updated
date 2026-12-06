@@ -37,7 +37,12 @@ public:
       */
     QString toString()
     {
-        return QString("%1.%2.%3 %4 (%5)").arg(getMajor()).arg(getMinor()).arg(getPatch()).arg(mReleaseCandidate).arg(mCodeName);
+        QString result = QString("%1.%2.%3").arg(getMajor()).arg(getMinor()).arg(getPatch());
+        if (!mReleaseCandidate.isEmpty())
+            result += QLatin1Char(' ') + mReleaseCandidate;
+        if (!mCodeName.isEmpty())
+            result += QStringLiteral(" (%1)").arg(mCodeName);
+        return result;
     }
 
 protected:
@@ -53,11 +58,10 @@ protected:
 
 #define MAJOR   0
 #define MINOR   5
-#define PATCH   0
+#define PATCH   1
 #define REVISION    0
 #define RC      ""
 #define CODENAME    "live"
-#define BUILD_REVISION "r15"
 
 #define VERSION Version(MAJOR, MINOR, PATCH, RC, REVISION, CODENAME)
 #define VERSION_STR VERSION.toString()

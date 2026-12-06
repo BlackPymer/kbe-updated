@@ -4,8 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
-VERSION="0.5.0"
-REVISION="r15"
+VERSION="0.5.1"
 ARCH="${MACOS_ARCH:-$(uname -m)}"
 case "$ARCH" in
     arm64|aarch64) ARCH="arm64" ;;
@@ -13,7 +12,7 @@ case "$ARCH" in
     *) echo "Unsupported macOS architecture: $ARCH" >&2; exit 1 ;;
 esac
 
-NAME="KBE-Studio-${VERSION}-${REVISION}-macos-${ARCH}"
+NAME="KBE-Studio-${VERSION}-macos-${ARCH}"
 DIST="$ROOT/dist/$NAME"
 APP="$DIST/KBE Studio.app"
 SOURCE_APP="$BUILD/bin/kbe.app"
@@ -171,7 +170,6 @@ cat > "$DIST/build-info.json" <<EOF
 {
   "product": "KBE Studio",
   "version": "$VERSION",
-  "revision": "$REVISION",
   "platform": "macos-$ARCH",
   "commit": "$COMMIT",
   "repository": "BlackPymer/kbe-updated"
@@ -198,7 +196,7 @@ cp "$DIST/update.sh" "$DIST/update.command"
 chmod +x "$DIST/update.sh" "$DIST/update.command"
 
 cat > "$DIST/README-macOS.txt" <<EOF
-KBE Studio $VERSION (build $REVISION) — macOS $ARCH
+KBE Studio $VERSION — macOS $ARCH
 ====================================================
 
 Запуск:

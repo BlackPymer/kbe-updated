@@ -1,5 +1,25 @@
 # Changelog — KBE Studio fork
 
+## 0.5.1 — SCS notation, identifiers and updater polish
+
+### Added
+
+* OSTIS row/column notation for SCS identifiers: `*` (non-role relation),
+  `'` (role relation) and `^` (parameter/class) now select the matching node
+  type, and `=>` (common arc) is kept distinct from `->` (membership arc).
+* Arrows that point at another arrow now attach to its middle instead of an
+  endpoint, matching the OSTIS SCg notation.
+* Regression tests for the edge-kind round trip, suffix type inference,
+  arrow-to-arrow attachment and incremental SCS typing.
+
+### Fixed
+
+* Blue identifier trails left behind while dragging nodes or identifiers.
+* A crash that could occur when typing an SCS triple with an anonymous
+  object into an existing document.
+* The version label no longer contains an `rNN` build revision; releases are
+  plain `0.5.1`, `0.5.2`, ... and the updater compares those versions.
+
 ## r15 — contour round-trip in SCS
 
 ### Added

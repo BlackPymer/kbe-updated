@@ -292,12 +292,29 @@ SCgPointGraphicsItem* SCgPair::createPointItem(int pointIndex)
 }
 
 
+namespace {
+
+// An arrow whose endpoint is another edge should meet that edge in its
+// middle, as in the original OSTIS SCg notation, instead of snapping to the
+// first/last point of the edge.
+float middleDotFor(SCgObject *object)
+{
+    if (!object || object->type() != SCgPair::Type)
+        return 0.f;
+    const int segments = static_cast<SCgPair*>(object)->points().size() - 1;
+    return segments > 0 ? float(segments) / 2.f : 0.5f;
+}
+
+} // namespace
+
 void SCgPair::setBeginObject(SCgObject *object)
 {
     if (mBeginObject)
         mBeginObject->removeConnectedObject(this);
 
     mBeginObject = object;
+    if (mBeginDot == 0.f)
+        mBeginDot = middleDotFor(object);
 
     if (mBeginObject)
         mBeginObject->addConnectedObject(this);
@@ -316,6 +333,8 @@ void SCgPair::setEndObject(SCgObject *object)
         mEndObject->removeConnectedObject(this);
 
     mEndObject = object;
+    if (mEndDot == 0.f)
+        mEndDot = middleDotFor(object);
 
     if (mEndObject)
         mEndObject->addConnectedObject(this);
@@ -405,12 +424,16 @@ void SCgPair::changeIncidentObject(SCgObject* obj, const QPointF& point, SCgPoin
     {
         if (role == IncidentBegin)
         {
-            setBeginDot(obj->dotPos(mapToScene(point)));
+            const float dot = obj->type() == SCgPair::Type
+                    ? middleDotFor(obj) : obj->dotPos(mapToScene(point));
+            setBeginDot(dot);
             setBeginObject(obj);
         }
         else if(role == IncidentEnd)
         {
-            setEndDot(obj->dotPos(mapToScene(point)));
+            const float dot = obj->type() == SCgPair::Type
+                    ? middleDotFor(obj) : obj->dotPos(mapToScene(point));
+            setEndDot(dot);
             setEndObject(obj);
         }
     }

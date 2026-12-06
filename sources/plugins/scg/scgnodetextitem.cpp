@@ -5,6 +5,7 @@
  */
 
 #include <QGraphicsSceneMouseEvent>
+#include <QGraphicsScene>
 #include "scgnodetextitem.h"
 
 
@@ -115,7 +116,11 @@ void SCgNodeTextItem::updateTextPos(SCgNode::IdentifierPosition pos)
         newPos.setY(parentRect.bottom() - 24);
     }
 
+    if (scene())
+        scene()->update(sceneBoundingRect());
     setPos(newPos);
+    if (scene())
+        scene()->update(sceneBoundingRect());
     // Never change the scene selection from a layout helper.  The old code
     // selected the parent node every time an identifier moved, so loading a
     // document ended with several nodes selected and a subsequent Delete

@@ -9,7 +9,7 @@ The portable archives include `tools/kbe_update.py` and a small launcher:
 | macOS | `./update.command` |
 
 Both launchers pass their arguments to the Python script. The script checks
-the rolling GitHub release, compares revisions (for example `r14` → `r15`),
+the rolling GitHub release, compares versions (for example `0.5.0` → `0.5.1`),
 downloads the matching ZIP and replaces the installation directory. There is
 no third-party update server: only GitHub releases are used.
 
@@ -58,14 +58,14 @@ update.cmd --yes
 | --- | --- |
 | `--check` | report only; exit code `10` means an update is available |
 | `--yes`, `-y` | no confirmation prompt |
-| `--force` | reinstall even if the revision is current |
+| `--force` | reinstall even if the version is current |
 | `--dry-run` | download and validate the archive, but do not replace files |
 | `--keep-backup` | keep the previous folder as `<name>.backup-<timestamp>` |
 | `--no-restart` | do not start KBE after updating |
 | `--require-checksum` | fail if the release has no SHA256 asset |
 | `--repo OWNER/REPO` | use another repository |
 | `--install-dir PATH` | update another unpacked copy |
-| `--from-zip FILE.zip --revision rNN` | install a local archive (offline/testing) |
+| `--from-zip FILE.zip [--revision rNN]` | install a local archive (offline/testing; `--revision` is legacy-only) |
 
 ## Rollback
 

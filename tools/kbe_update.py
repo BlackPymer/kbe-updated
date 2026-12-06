@@ -2,7 +2,7 @@
 """KBE Studio auto-updater.
 
 The portable Linux/Windows archives ship this script next to the application.
-It checks the rolling GitHub release, compares the build revision, downloads
+It checks the rolling GitHub release, compares the build version, downloads
 the matching portable ZIP (with its SHA256 checksum when published) and swaps
 the installation directory.
 
@@ -77,12 +77,17 @@ def revision_number(value: str) -> int:
 
 
 def parse_asset_name(name: str) -> tuple:
-    """Return (version, revision, platform) from a release asset name."""
+    """Return (version, revision, platform) from a release asset name.
+
+    Current releases use ``KBE-Studio-0.5.1-linux-x86_64.zip``.  The older
+    ``KBE-Studio-0.5.0-r15-...`` form is still accepted so that installations
+    built before the switch can update themselves.
+    """
     match = re.match(
-        r"^KBE-Studio-(\d+\.\d+\.\d+)-(r\d+)-(.+)\.zip$", name or "")
+        r"^KBE-Studio-(\d+\.\d+\.\d+)(?:-(r\d+))?-(.+)\.zip$", name or "")
     if not match:
-        return ("0.0.0", "r0", "")
-    return (match.group(1), match.group(2), match.group(3))
+        return ("0.0.0", "", "")
+    return (match.group(1), match.group(2) or "", match.group(3))
 
 
 def read_build_info(install_dir: Path) -> dict:
@@ -96,16 +101,15 @@ def read_build_info(install_dir: Path) -> dict:
 
     version = str(info.get("version") or "")
     revision = str(info.get("revision") or "")
-    if not version or not revision:
-        match = re.match(
-            r"^KBE-Studio-(\d+\.\d+\.\d+)-(r\d+)-(.+)$", install_dir.name)
-        if match:
-            version = version or match.group(1)
-            revision = revision or match.group(2)
+    if not version:
+        parsed_version, parsed_revision, _ = parse_asset_name(
+            install_dir.name + ".zip")
+        version = parsed_version
+        revision = revision or parsed_revision
 
     return {
         "version": version or "0.0.0",
-        "revision": revision or "r0",
+        "revision": revision,
         "platform": str(info.get("platform") or platform_key()),
         "commit": str(info.get("commit") or "unknown"),
         "repository": str(info.get("repository") or REPOSITORY),
@@ -150,6 +154,14 @@ def fetch_release(repository: str, token: str | None) -> dict:
     die("cannot find the latest KBE Studio release: HTTP %s" %
         getattr(last_error, "code", "?"))
     raise AssertionError("unreachable")
+
+
+def build_label(version: str, revision: str) -> str:
+    """Human-readable version, keeping old ``0.5.0 r15`` labels working."""
+    revision = (revision or "").strip()
+    if revision:
+        return "%s %s" % (version, revision)
+    return str(version)
 
 
 def select_asset(assets: list, target_platform: str) -> dict | None:
@@ -419,7 +431,7 @@ def main() -> int:
     parser.add_argument("--yes", "-y", action="store_true",
                         help="install without asking for confirmation")
     parser.add_argument("--force", action="store_true",
-                        help="reinstall even when the revision is current")
+                        help="reinstall even when the version is current")
     parser.add_argument("--dry-run", action="store_true",
                         help="download and extract, but do not install")
     parser.add_argument("--keep-backup", action="store_true",
@@ -437,7 +449,7 @@ def main() -> int:
     parser.add_argument("--from-zip", default="",
                         help="install a local ZIP instead of downloading")
     parser.add_argument("--revision", default="",
-                        help="revision for --from-zip, e.g. r11")
+                        help="legacy build revision for --from-zip, e.g. r15")
     args = parser.parse_args()
 
     script_dir = Path(__file__).resolve().parent
@@ -457,8 +469,8 @@ def main() -> int:
     current_version = version_tuple(info["version"])
     current_revision = revision_number(info["revision"])
 
-    print("KBE Studio %s %s (%s)" %
-          (info["version"], info["revision"], target_platform))
+    print("KBE Studio %s (%s)" %
+          (build_label(info["version"], info["revision"]), target_platform))
     print("Commit: " + info["commit"])
 
     temp_dir = Path(tempfile.mkdtemp(prefix="kbe-update-"))
@@ -468,16 +480,15 @@ def main() -> int:
             if not archive.is_file():
                 die("local ZIP does not exist: " + str(archive))
 
-            revision_text = args.revision
-            version_text = current_version
-            if not revision_text:
-                parsed_version, parsed_revision, _ = parse_asset_name(archive.name)
-                revision_text = parsed_revision
-                version_text = version_tuple(parsed_version)
-            new_version = version_tuple(str(version_text))
+            parsed_version, parsed_revision, _ = parse_asset_name(archive.name)
+            version_text = parsed_version
+            if version_tuple(version_text) == (0, 0, 0):
+                version_text = info["version"]
+            revision_text = args.revision or parsed_revision
+            new_version = version_tuple(version_text)
             new_revision = revision_number(revision_text)
-            if new_revision < 0:
-                die("cannot determine revision; pass --revision rNN")
+            if new_version == (0, 0, 0):
+                die("cannot determine version from the ZIP name")
             asset = None
             assets = []
         else:
@@ -496,7 +507,7 @@ def main() -> int:
                 print("Already up to date.")
                 return 0
 
-            print("Available: %s %s" % (parsed_version, revision_text))
+            print("Available: " + build_label(parsed_version, revision_text))
             if args.check:
                 print("Update available: " + asset["name"])
                 return UPDATE_AVAILABLE
@@ -538,8 +549,8 @@ def main() -> int:
         ensure_executables(new_root)
         new_info = read_build_info(new_root)
         print("Install directory: " + str(install_dir))
-        print("New build: %s %s" %
-              (new_info["version"], new_info["revision"]))
+        print("New build: " +
+              build_label(new_info["version"], new_info["revision"]))
 
         if args.dry_run:
             print("Dry run: archive is valid; nothing was replaced.")
@@ -549,8 +560,8 @@ def main() -> int:
             die("KBE is running. Close it and run the updater again.")
 
         install_tree(new_root, install_dir, args.keep_backup)
-        print("Updated to %s %s." %
-              (new_info["version"], new_info["revision"]))
+        print("Updated to " +
+              build_label(new_info["version"], new_info["revision"]) + ".")
 
         if not args.no_restart:
             relaunch(install_dir)
