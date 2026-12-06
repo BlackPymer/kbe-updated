@@ -142,6 +142,8 @@ void SCgMinimap::drawForeground(QPainter *painter, const QRectF &rect)
         return;
 
     const QRect viewportRect = viewport()->rect().adjusted(3, 3, -3, -3);
+    const QColor outline = viewport()->palette().color(QPalette::Window).lightnessF() < 0.5
+            ? QColor(255, 255, 255, 230) : QColor(10, 15, 25, 230);
     painter->save();
     painter->resetTransform();
     painter->setRenderHint(QPainter::Antialiasing, true);
@@ -157,10 +159,10 @@ void SCgMinimap::drawForeground(QPainter *painter, const QRectF &rect)
         point.setY(qBound<qreal>(viewportRect.top() + 5,
                                  point.y(), viewportRect.bottom() - 5));
 
-        painter->setPen(QPen(Qt::white, 1.5));
+        painter->setPen(QPen(outline, 1.6));
         painter->setBrush(cursor.color);
         painter->drawEllipse(point, 4.5, 4.5);
-        painter->setPen(QPen(cursor.color.lighter(150), 1.0));
+        painter->setPen(QPen(cursor.color, 1.0));
         painter->setBrush(Qt::NoBrush);
         painter->drawEllipse(point, 7.0, 7.0);
     }

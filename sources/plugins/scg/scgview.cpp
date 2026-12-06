@@ -60,13 +60,13 @@ QPointF edgeIntersection(const QPointF &center, const QPointF &target,
 }
 
 void paintBadge(QPainter *painter, const QRectF &badge,
-                const QString &name, const QColor &color)
+                const QString &name, const QColor &color,
+                const QColor &outline)
 {
-    painter->setPen(Qt::NoPen);
+    painter->setPen(QPen(outline, 1.0));
     painter->setBrush(color);
     painter->drawRoundedRect(badge, 4, 4);
-    painter->setPen(color.lightnessF() > 0.62 ? QColor("#101418")
-                                              : QColor("#ffffff"));
+    painter->setPen(collaborationCursorTextColor(color));
     painter->drawText(badge, Qt::AlignCenter, name);
 }
 
@@ -143,6 +143,8 @@ void SCgView::drawForeground(QPainter *painter, const QRectF &rect)
     const QRect viewportRect = viewport()->rect();
     const QPointF center = viewportRect.center();
     const QRectF edgeRect = viewportRect.adjusted(28, 28, -28, -28);
+    const QColor outline = viewport()->palette().color(QPalette::Window).lightnessF() < 0.5
+            ? QColor(255, 255, 255, 210) : QColor(10, 15, 25, 220);
     painter->save();
     // Draw in viewport pixels so cursor names stay readable at every zoom.
     painter->resetTransform();
@@ -181,7 +183,7 @@ void SCgView::drawForeground(QPainter *painter, const QRectF &rect)
             pointer.lineTo(13, 12);
             pointer.closeSubpath();
             painter->setBrush(cursor.color);
-            painter->setPen(QPen(Qt::white, 1.4));
+            painter->setPen(QPen(outline, 1.6));
             painter->drawPath(pointer);
             painter->restore();
 
@@ -193,7 +195,7 @@ void SCgView::drawForeground(QPainter *painter, const QRectF &rect)
             label.setX(qMax<qreal>(2, label.x()));
             label.setY(qMax<qreal>(2, label.y()));
             paintBadge(painter, QRectF(label, QSizeF(width, height)),
-                       name, cursor.color);
+                       name, cursor.color, outline);
             continue;
         }
 
@@ -215,7 +217,7 @@ void SCgView::drawForeground(QPainter *painter, const QRectF &rect)
               << base + perpendicular * 8.0
               << base - perpendicular * 8.0;
         painter->setBrush(cursor.color);
-        painter->setPen(QPen(Qt::white, 1.4));
+        painter->setPen(QPen(outline, 1.6));
         painter->drawPolygon(arrow);
 
         const QPointF labelCenter = tip - direction * (22.0 + height / 2.0);
@@ -230,7 +232,7 @@ void SCgView::drawForeground(QPainter *painter, const QRectF &rect)
             badge.moveTop(2);
         if (badge.bottom() > viewportRect.bottom() - 2)
             badge.moveBottom(viewportRect.bottom() - 2);
-        paintBadge(painter, badge, name, cursor.color);
+        paintBadge(painter, badge, name, cursor.color, outline);
     }
     painter->restore();
 }

@@ -96,6 +96,10 @@ public:
      * @param yStep Y axis step
      */
     void setDrawGrid(bool draw, QColor color = QColor(), int xStep = 20, int yStep = 20);
+    bool isGridDrawn() const { return mIsGridDrawn; }
+    QColor gridColor() const { return mGridColor; }
+    int gridXStep() const { return mXStep; }
+    int gridYStep() const { return mYStep; }
 
     /*! Finds SCgObject by identifier on scene.
      * Items are sorted in lexicographical order. Find process starts from cursor (@see setCursor(QPointF))

@@ -4,6 +4,9 @@
 
 ### Fixed
 
+* Cursor colours no longer use pale yellow; the palette is curated for both
+  light and dark themes, badges pick their text colour by luminance and
+  arrows/carets get a theme-aware outline.
 * Auto-updating from r15 and older installations. Those releases shipped an
   updater that only recognised `KBE-Studio-<version>-rNN-<platform>.zip`
   asset names; the rolling `latest` release now includes temporary `-r0-`
@@ -11,6 +14,14 @@
   0.6.x updaters prefer the regular names.
 * The updater now also compares the build commit when the version is
   unchanged, so a rebuilt release with the same version is still offered.
+* Grid alignment no longer hides the configured canvas grid and only snaps
+  nodes; arrows keep their bend points and follow the nodes instead of
+  dragging entire fragments away.
+* Pressing Enter to create a blank SCS line no longer re-applies the whole
+  document and does not recreate anonymous nodes at default positions.
+* Closing a document after stopping a live session no longer leaves the Live
+  dialog or main window with a dangling editor pointer, which could crash on
+  the next Live action or on exit.
 
 ## 0.6.1 — off-screen participant cursors
 

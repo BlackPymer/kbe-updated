@@ -15,15 +15,21 @@
 #include "scgtextitem.h"
 #include "scgnodetextitem.h"
 #include "scgpointgraphicsitem.h"
+#include "scglayoutmanager.h"
+#include "arrangers/scgarrangergrid.h"
 #include "gwf/gwffilewriter.h"
+#include "scs/scspanel.h"
 
 #include <QApplication>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPlainTextEdit>
+#include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUndoStack>
 #include <QTest>
@@ -32,6 +38,11 @@
 #include <cstdio>
 
 static int failures = 0;
+
+static bool pointsClose(const QPointF &a, const QPointF &b, qreal eps = 0.01)
+{
+    return qAbs(a.x() - b.x()) <= eps && qAbs(a.y() - b.y()) <= eps;
+}
 
 #define CHECK(condition, message)                                              \
     do {                                                                       \
@@ -278,6 +289,79 @@ static void testScsContourProject()
     reopened.close();
 }
 
+static void testScsBlankLineDoesNotReapply()
+{
+    SCgScsPanel panel;
+    panel.setText(QStringLiteral("alpha -> beta;;\n"));
+    QPlainTextEdit *editor = panel.findChild<QPlainTextEdit*>("scsEditor");
+    CHECK(editor != 0, "SCS panel must expose its editor");
+    if (!editor)
+        return;
+
+    QSignalSpy edits(&panel, SIGNAL(textEdited(QString)));
+    editor->setPlainText(QStringLiteral("\n\nalpha -> beta;;\n\n"));
+    QTest::qWait(420);
+    CHECK(edits.count() == 0,
+          "blank lines must not re-apply an unchanged SCS document");
+
+    editor->setPlainText(QStringLiteral("alpha -> gamma;;\n"));
+    QTest::qWait(420);
+    CHECK(edits.count() == 1,
+          "a real SCS change must still trigger conversion");
+}
+
+static void testGridAlignmentKeepsCanvasGrid()
+{
+    QSettings settings;
+    const QVariant oldGrid = settings.value("/kbe/Appearance/Grid", true);
+    settings.setValue("/kbe/Appearance/Grid", true);
+
+    SCgWindow window("grid-align");
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(1000, 700);
+    window.show();
+
+    SCgScene *scene = window.findChild<SCgScene*>();
+    SCgView *view = window.findChild<SCgView*>();
+    CHECK(scene && view, "grid test needs a scene and view");
+    if (!scene || !view)
+        return;
+
+    SCgNode *a = scene->createSCgNode(QPointF(37, 44));
+    a->setIdtfValue("grid_a");
+    SCgNode *b = scene->createSCgNode(QPointF(83, 91));
+    b->setIdtfValue("grid_b");
+    scene->createSCgPair(a, b, QVector<QPointF>());
+    QTest::qWait(100);
+
+    // Accept the modal grid dialog without user interaction.
+    SCgLayoutManager::instance().addArranger(new SCgGridArranger(0));
+    QTimer::singleShot(150, []() {
+        for (QWidget *widget : QApplication::allWidgets())
+        {
+            QDialog *dialog = qobject_cast<QDialog*>(widget);
+            if (dialog && dialog->isVisible())
+            {
+                dialog->accept();
+                return;
+            }
+        }
+    });
+    SCgLayoutManager::instance().arrange(view, SCgGridArranger::Type);
+
+    CHECK(scene->isGridDrawn(), "grid alignment must not hide the canvas grid");
+    CHECK(scene->gridXStep() == 24 && scene->gridYStep() == 24,
+          "grid alignment must restore the settings grid step");
+    CHECK(pointsClose(a->pos(), QPointF(30, 45)),
+          "grid alignment must snap a node to the 15 px grid");
+    CHECK(pointsClose(b->pos(), QPointF(90, 90)),
+          "grid alignment must snap the second node");
+    CHECK(scene->items().size() >= 3, "grid alignment must keep the edge");
+
+    window.close();
+    settings.setValue("/kbe/Appearance/Grid", oldGrid);
+}
+
 static void testScsProject()
 {
     QTemporaryDir dir;
@@ -444,6 +528,8 @@ int main(int argc, char *argv[])
 
     window.close();
 
+    testScsBlankLineDoesNotReapply();
+    testGridAlignmentKeepsCanvasGrid();
     testScsProject();
     testScsOldGwfImport();
     testScsContourProject();

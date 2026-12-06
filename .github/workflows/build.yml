@@ -536,7 +536,7 @@ jobs:
           done
           normal_count="$(find release-assets -maxdepth 1 -name 'KBE-Studio-*.zip' \
               ! -name '*-r[0-9]*-*' | wc -l)"
-          bridge_count="$(find release-assets -maxdepth 1 -name '*-r[0-9]*-*' | wc -l)"
+          bridge_count="$(find release-assets -maxdepth 1 -name '*-r[0-9]*-*.zip' | wc -l)"
           test "$normal_count" -eq "$bridge_count"
           test "$bridge_count" -ge 1
 

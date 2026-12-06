@@ -413,29 +413,38 @@ QColor CollabServer::colorForName(const QString &name)
     if (mCursorColors.contains(name))
         return mCursorColors.value(name);
 
+    // A curated palette instead of a raw hue: yellow and other very light
+    // colours disappear on the canvas, especially in the dark theme.
+    static const QVector<QColor> palette = {
+        QColor(QStringLiteral("#ff3d71")), // pink
+        QColor(QStringLiteral("#ff7a18")), // orange
+        QColor(QStringLiteral("#00c2ff")), // cyan
+        QColor(QStringLiteral("#2f7bff")), // blue
+        QColor(QStringLiteral("#8b5cf6")), // violet
+        QColor(QStringLiteral("#d946ef")), // magenta
+        QColor(QStringLiteral("#14b8a6")), // teal
+        QColor(QStringLiteral("#22c55e")), // green
+        QColor(QStringLiteral("#ef4444")), // red
+        QColor(QStringLiteral("#06b6d4"))  // deep cyan
+    };
+
+    QVector<QColor> available;
+    for (const QColor &candidate : palette)
+        if (!mCursorColors.values().contains(candidate))
+            available.append(candidate);
+
     QColor chosen;
-    int bestDistance = -1;
-    for (int attempt = 0; attempt < 48; ++attempt)
+    if (!available.isEmpty())
+        chosen = available.at(QRandomGenerator::global()->bounded(available.size()));
+    else
     {
-        const int hue = QRandomGenerator::global()->bounded(360);
-        const QColor candidate = QColor::fromHsv(hue, 235, 255);
-        int nearest = 360;
-        for (const QColor &used : mCursorColors)
-        {
-            int distance = qAbs(candidate.hue() - used.hue());
-            distance = qMin(distance, 360 - distance);
-            nearest = qMin(nearest, distance);
-        }
-        if (nearest > bestDistance)
-        {
-            bestDistance = nearest;
-            chosen = candidate;
-        }
-        if (bestDistance >= 45)
-            break;
+        // More participants than palette entries: pick any non-yellow hue.
+        int hue = 0;
+        do {
+            hue = QRandomGenerator::global()->bounded(360);
+        } while (hue >= 35 && hue <= 80);
+        chosen = QColor::fromHsv(hue, 220, 235);
     }
-    if (!chosen.isValid())
-        chosen = QColor::fromHsv(QRandomGenerator::global()->bounded(360), 235, 255);
 
     mCursorColors.insert(name, chosen);
     return chosen;

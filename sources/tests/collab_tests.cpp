@@ -249,6 +249,8 @@ static void testHttpSession()
     CHECK(guestRgb.isValid(), "server must return an assigned cursor colour");
     CHECK(guestRgb.saturation() > 150, "cursor colour must be bright");
     CHECK(guestRgb.value() > 180, "cursor colour must be visible on dark backgrounds");
+    CHECK(guestRgb.hue() < 35 || guestRgb.hue() > 80,
+          "cursor palette must avoid pale yellow");
 
     QJsonObject secondCursor = cursor;
     secondCursor["x"] = 10;

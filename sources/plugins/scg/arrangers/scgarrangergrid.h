@@ -86,8 +86,18 @@ private:
     //! write new position of one of object in PositionMap.
     void calculatePosition(SCgObject* obj);
 
+    //! Remember and restore the canvas grid around the preview.
+    void saveGridState();
+    void restoreGridState();
+
     //! Holds items already placed to the grid on current operation.
     QSet<SCgObject*> mPlaced;
+
+    //! Background grid state before the preview temporarily replaces it.
+    bool mGridWasDrawn;
+    QColor mGridRestoreColor;
+    int mGridRestoreXStep;
+    int mGridRestoreYStep;
 
 
 };

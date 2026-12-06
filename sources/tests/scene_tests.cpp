@@ -427,6 +427,53 @@ static void testScsPreservesExistingLayout()
           "applying SCS must keep existing node positions");
 }
 
+static void testScsBlankLinesKeepLayout()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+
+    SCgNode *a = scene.createSCgNode(QPointF(120, 90));
+    a->setIdtfValue("blank_a");
+    a->setTypeAlias("node/const/group");
+    SCgNode *b = scene.createSCgNode(QPointF(430, 180));
+    b->setIdtfValue("blank_b");
+    b->setTypeAlias("node/const/abstract");
+    SCgNode *c = scene.createSCgNode(QPointF(260, 360));
+    c->setIdtfValue("blank_c");
+    scene.createSCgPair(a, b, QVector<QPointF>());
+    scene.createSCgPair(b, c, QVector<QPointF>());
+
+    const QString original = Scs::Converter::generate(&scene);
+    QStringList variants;
+    variants << original;
+    variants << QStringLiteral("\n") + original;
+    variants << original + QStringLiteral("\n\n");
+    variants << QString(original).replace(QStringLiteral("\n"), QStringLiteral("\n\n"));
+
+    for (const QString &text : variants)
+    {
+        const Scs::Document document = Scs::Converter::parse(text);
+        CHECK(document.errors.isEmpty(), "blank lines must not break SCS parsing");
+        QString error;
+        CHECK(Scs::Converter::apply(&scene, document, &error),
+              qPrintable(QString("blank-line SCS apply failed: %1").arg(error)));
+
+        SCgNode *a2 = findNodeByIdtf(scene, "blank_a");
+        SCgNode *b2 = findNodeByIdtf(scene, "blank_b");
+        SCgNode *c2 = findNodeByIdtf(scene, "blank_c");
+        CHECK(a2 && b2 && c2, "blank lines must keep every node");
+        if (a2 && b2 && c2)
+        {
+            CHECK(pointsClose(a2->pos(), QPointF(120, 90)),
+                  "blank lines must keep node A position");
+            CHECK(pointsClose(b2->pos(), QPointF(430, 180)),
+                  "blank lines must keep node B position");
+            CHECK(pointsClose(c2->pos(), QPointF(260, 360)),
+                  "blank lines must keep node C position");
+        }
+    }
+}
+
 static void testScsEdgeKindsAndSuffixes()
 {
     const QString text = QStringLiteral(
@@ -827,6 +874,7 @@ int main(int argc, char *argv[])
     testIdentifiersCompatibleWithKbe04();
     testScsRoundTrip();
     testScsPreservesExistingLayout();
+    testScsBlankLinesKeepLayout();
     testScsEdgeKindsAndSuffixes();
     testArrowToEdgeUsesMiddle();
     testScsPreservesContours();

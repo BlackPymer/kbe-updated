@@ -24,7 +24,10 @@ SCgGridArranger::SCgGridArranger(QObject *parent):
     mIsSymmetrical(true),
     mXSpinBox(0),
     mYSpinBox(0),
-    mGridColor(QColor(191, 100, 150, 150))
+    mGridColor(QColor(191, 100, 150, 150)),
+    mGridWasDrawn(true),
+    mGridRestoreXStep(24),
+    mGridRestoreYStep(24)
 {
 
 }
@@ -40,17 +43,29 @@ bool SCgGridArranger::configDialog()
             createDialog();
     mDialog->setParent(mView->viewport(), Qt::Dialog);
 
-    // Create ghost only for visible objects
+    // Grid alignment only snaps graph nodes.  Pairs and buses follow their
+    // endpoints automatically; moving their points independently made whole
+    // fragments jump to unexpected places, especially inside contours.
     QList<QGraphicsItem*> items = mView->items(QRect(0,0,mView->width(), mView->height()));
-    createGhosts(items);
+    QList<QGraphicsItem*> nodes;
+    for (QGraphicsItem *item : items)
+    {
+        if (!item || item->type() != SCgNode::Type)
+            continue;
+        SCgObject *object = static_cast<SCgObject*>(item);
+        if (!object->isDead())
+            nodes.append(item);
+    }
 
+    saveGridState();
+    createGhosts(nodes);
     recalculateGhostsPosition();
 
     bool res = mDialog->exec() == QDialog::Accepted;
 
     deleteGhosts();
     mPlaced.clear();
-    drawGrid(false);
+    restoreGridState();
 
     mDialog->setParent(0, Qt::Dialog);
 
@@ -160,14 +175,16 @@ void SCgGridArranger::recalculateGhostsPosition()
 void SCgGridArranger::startOperation()
 {
     mPlaced.clear();
+    // Align nodes only; arrows keep their bend points and re-attach to the
+    // moved nodes.  This is predictable and avoids dragging contours and
+    // buses away from their children.
     foreach(QGraphicsItem* it, mView->items())
     {
-        if(SCgObject::isSCgObjectType(it->type()))
-        {
-            SCgObject* obj = static_cast<SCgObject*>(it);
-            if(!obj->isDead())
-                calculatePosition(obj);
-        }
+        if (it->type() != SCgNode::Type)
+            continue;
+        SCgObject* obj = static_cast<SCgObject*>(it);
+        if(!obj->isDead())
+            calculatePosition(obj);
     }
 }
 
@@ -183,13 +200,6 @@ void SCgGridArranger::calculatePosition(SCgObject* obj)
         QGraphicsItem* parent = obj->parentItem();
 
         int objType = obj->type();
-
-        if(parent && SCgObject::isSCgObjectType(parent->type()))
-        {
-            SCgObject *_obj = static_cast<SCgObject*>(parent);
-            if (_obj != 0)
-                calculatePosition(_obj);
-        }
 
         // If it isn't a point object, then simple maps it coordinates to grid.
         if(objType == SCgNode::Type)
@@ -274,6 +284,26 @@ void SCgGridArranger::drawGrid(bool draw)
 {
     SCgScene* s = static_cast<SCgScene*>(mView->scene());
     s->setDrawGrid(draw, mGridColor, mXStep, mYStep);
+}
+
+void SCgGridArranger::saveGridState()
+{
+    SCgScene* scene = static_cast<SCgScene*>(mView->scene());
+    if (!scene)
+        return;
+    mGridWasDrawn = scene->isGridDrawn();
+    mGridRestoreColor = scene->gridColor();
+    mGridRestoreXStep = scene->gridXStep();
+    mGridRestoreYStep = scene->gridYStep();
+}
+
+void SCgGridArranger::restoreGridState()
+{
+    SCgScene* scene = static_cast<SCgScene*>(mView->scene());
+    if (!scene)
+        return;
+    scene->setDrawGrid(mGridWasDrawn, mGridRestoreColor,
+                       mGridRestoreXStep, mGridRestoreYStep);
 }
 
 QString SCgGridArranger::name() const

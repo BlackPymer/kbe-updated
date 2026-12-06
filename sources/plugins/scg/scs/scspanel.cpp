@@ -98,6 +98,21 @@ private:
     QTextCharFormat mAlias;
 };
 
+QString normalizedScsText(const QString &text)
+{
+    // Blank lines and indentation do not change the graph.  Ignoring them
+    // prevents an accidental Enter from re-applying the whole document and
+    // re-creating anonymous nodes at their default positions.
+    QStringList lines;
+    for (QString line : text.split(QLatin1Char('\n')))
+    {
+        line = line.trimmed();
+        if (!line.isEmpty())
+            lines.append(line);
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
 class ScsEditor : public QPlainTextEdit
 {
 public:
@@ -133,6 +148,8 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing, true);
         const QRect area = viewport()->rect();
         const int lastPosition = qMax(0, document()->characterCount() - 1);
+        const QColor outline = palette().color(QPalette::Window).lightnessF() < 0.5
+                ? QColor(255, 255, 255, 210) : QColor(10, 15, 25, 220);
 
         for (const CollaborationCursor &cursor : mRemoteCursors)
         {
@@ -147,7 +164,10 @@ protected:
             if (!area.intersects(caret.adjusted(-2, -2, 2, 2)))
                 continue;
 
-            painter.setPen(QPen(cursor.color, 2));
+            painter.setPen(QPen(outline, 3.2));
+            painter.drawLine(caret.left(), caret.top(),
+                             caret.left(), caret.bottom());
+            painter.setPen(QPen(cursor.color, 1.8));
             painter.drawLine(caret.left(), caret.top(),
                              caret.left(), caret.bottom());
 
@@ -168,11 +188,10 @@ protected:
             label.setY(qMax(2, label.y()));
 
             const QRectF badge(label, QSizeF(width, height));
-            painter.setPen(Qt::NoPen);
+            painter.setPen(QPen(outline, 1.0));
             painter.setBrush(cursor.color);
             painter.drawRoundedRect(badge, 3, 3);
-            painter.setPen(cursor.color.lightnessF() > 0.62 ? QColor("#101418")
-                                                           : QColor("#ffffff"));
+            painter.setPen(collaborationCursorTextColor(cursor.color));
             painter.drawText(badge, Qt::AlignCenter, name);
         }
     }
@@ -235,7 +254,12 @@ SCgScsPanel::SCgScsPanel(QWidget *parent)
     mTimer->setSingleShot(true);
     mTimer->setInterval(300);
     connect(mTimer, &QTimer::timeout, this, [this]() {
-        emit textEdited(mEditor->toPlainText());
+        const QString text = mEditor->toPlainText();
+        const QString meaningful = normalizedScsText(text);
+        if (meaningful == mLastMeaningfulText)
+            return;
+        mLastMeaningfulText = meaningful;
+        emit textEdited(text);
     });
     connect(mEditor, &QPlainTextEdit::textChanged, this, &SCgScsPanel::onEditorChanged);
 }
@@ -257,6 +281,7 @@ void SCgScsPanel::setText(const QString &text)
     mTimer->stop();
     const QSignalBlocker blocker(mEditor);
     mEditor->setPlainText(text);
+    mLastMeaningfulText = normalizedScsText(text);
 }
 
 void SCgScsPanel::setError(const QString &error)

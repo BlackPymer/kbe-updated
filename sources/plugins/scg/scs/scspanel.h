@@ -51,6 +51,7 @@ private slots:
 private:
     QPlainTextEdit *mEditor;
     QLabel *mStatus;
+    QString mLastMeaningfulText;
     QTimer *mTimer;
     QSyntaxHighlighter *mHighlighter;
 };

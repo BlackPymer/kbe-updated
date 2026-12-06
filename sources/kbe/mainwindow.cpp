@@ -1226,13 +1226,19 @@ bool MainWindow::windowWillBeClosed(QWidget* w)
         }
     }
 
-    // Never leave a collaboration session pointing at a document that is
-    // about to be destroyed: guests would keep polling a dangling editor.
-    if (mCollabEditor == editor &&
-        ((mCollabServer && mCollabServer->isRunning()) ||
-         (mCollabClient && mCollabClient->isJoined())))
+    // Never leave a collaboration session (or the dialog) pointing at a
+    // document that is about to be destroyed.  This must happen even after
+    // the session was already stopped, otherwise a later Live-menu action or
+    // application shutdown dereferences the destroyed editor.
+    if (mCollabEditor == editor)
     {
-        onStopCollaboration();
+        const bool active = (mCollabServer && mCollabServer->isRunning()) ||
+                            (mCollabClient && mCollabClient->isJoined());
+        if (active)
+            onStopCollaboration();
+        else
+            clearCollaborationCursors();
+
         if (mCollabDialog)
         {
             delete mCollabDialog;
