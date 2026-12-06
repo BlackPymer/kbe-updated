@@ -1,4 +1,4 @@
-# KBE Studio 0.6.1
+# KBE Studio 0.6.2
 
 > **Download the latest builds (Linux, Windows and macOS):**
 > [github.com/BlackPymer/kbe-updated/releases/latest](https://github.com/BlackPymer/kbe-updated/releases/latest)
@@ -136,7 +136,7 @@ cmake --build build --parallel
 ./scripts/package_linux.sh
 ```
 
-Creates `dist/KBE-Studio-0.6.1-linux-x86_64.zip` with the application, Qt
+Creates `dist/KBE-Studio-0.6.2-linux-x86_64.zip` with the application, Qt
 libraries/plugins and a `run-kbe.sh` launcher. Recipient platform: **Linux
 x86_64, Ubuntu 24.04+** (the binary is built against glibc 2.39). They only
 need to unzip and run:
@@ -149,15 +149,15 @@ chmod +x run-kbe.sh
 ### Portable Windows package
 
 The Windows CI job produces
-`dist/KBE-Studio-0.6.1-windows-x86_64.zip` (MSYS2 UCRT64, Qt 5.15). Unzip
+`dist/KBE-Studio-0.6.2-windows-x86_64.zip` (MSYS2 UCRT64, Qt 5.15). Unzip
 and run `kbe.exe`; the archive bundles Qt, the platform/image plugins and the
 MinGW runtime, so no separate Qt or MSYS2 installation is needed. The SCS
 plugin is not included in the Windows build.
 
 ### Portable macOS package
 
-The macOS CI job produces `KBE-Studio-0.6.1-macos-arm64.zip` and
-`KBE-Studio-0.6.1-macos-x86_64.zip`. Unzip and open `KBE Studio.app`;
+The macOS CI job produces `KBE-Studio-0.6.2-macos-arm64.zip` and
+`KBE-Studio-0.6.2-macos-x86_64.zip`. Unzip and open `KBE Studio.app`;
 Qt frameworks and plugins are bundled with `macdeployqt`. The app is ad-hoc
 signed. If Gatekeeper quarantines the download, use right-click → Open or
 `xattr -dr com.apple.quarantine "KBE Studio.app"`.
@@ -202,7 +202,7 @@ every push and pull request:
 On pushes it packages both platforms and publishes downloadable releases:
 
 - branch `main` → rolling **latest** release;
-- tag `v0.6.1` (or any `v*`) → versioned release.
+- tag `v0.6.2` (or any `v*`) → versioned release.
 
 Both jobs run the full regression suite, including the live-session server /
 client tests, and the Windows job also starts the packaged `kbe.exe` to verify

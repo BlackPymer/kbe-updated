@@ -43,7 +43,7 @@ QString const & SCgPlugin::name() const
 
 QString const & SCgPlugin::version() const
 {
-    static QString version = "0.6.1";
+    static QString version = "0.6.2";
     return version;
 }
 

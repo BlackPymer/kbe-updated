@@ -138,7 +138,7 @@ jobs:
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          VERSION="0.6.1"
+          VERSION="0.6.2"
           NAME="KBE-Studio-${VERSION}-windows-x86_64"
           DIST="dist/$NAME"
 
@@ -248,7 +248,7 @@ jobs:
           sed -i 's/$/\r/' "$DIST/update.cmd"
 
           cat > "$DIST/README-Windows.txt" <<'EOF'
-          KBE Studio 0.6.1 — Windows x86_64
+          KBE Studio 0.6.2 — Windows x86_64
           =================================
 
           Запуск: kbe.exe
@@ -514,9 +514,35 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      # Pre-0.5.1 updaters require an `-rNN-` component in asset names.  Add
+      # temporary bridge copies for 0.6.x so installations stuck on r15 can
+      # migrate once; 0.6.x+ updaters prefer the normal names and ignore them.
+      - name: Add legacy updater bridge assets
+        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          for zip in release-assets/KBE-Studio-0.6.*.zip; do
+            [ -f "$zip" ] || continue
+            base="$(basename "$zip")"
+            case "$base" in
+              *-r[0-9]*-*) continue ;;
+            esac
+            alias="$(printf '%s' "$base" | sed -E \
+                's/^(KBE-Studio-[0-9]+\.[0-9]+\.[0-9]+)-(.+)\.zip$/\1-r0-\2.zip/')"
+            [ "$alias" != "$base" ] || continue
+            cp "$zip" "release-assets/$alias"
+            (cd release-assets && sha256sum "$alias" > "$alias.sha256")
+            echo "Legacy updater bridge: $alias"
+          done
+          normal_count="$(find release-assets -maxdepth 1 -name 'KBE-Studio-*.zip' \
+              ! -name '*-r[0-9]*-*' | wc -l)"
+          bridge_count="$(find release-assets -maxdepth 1 -name '*-r[0-9]*-*' | wc -l)"
+          test "$normal_count" -eq "$bridge_count"
+          test "$bridge_count" -ge 1
+
       # Keep the rolling "latest" release free of obsolete builds: delete
       # assets whose names are not part of this run (for example r7 after
-      # the version moved to 0.6.1).
+      # the version moved to 0.6.2).
       - name: Prune stale assets from the rolling release
         if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
         env:
@@ -540,14 +566,14 @@ jobs:
 
       # Publishes a downloadable release:
       #  - branch build: updates the "latest" release
-      #  - tag build:   creates a versioned release (e.g. v0.6.1)
+      #  - tag build:   creates a versioned release (e.g. v0.6.2)
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && format('KBE Studio {0}', github.ref_name) || 'KBE Studio — latest build' }}
           body: |
-            Automated builds of KBE Studio 0.6.1 (Qt 5.15).
+            Automated builds of KBE Studio 0.6.2 (Qt 5.15).
 
             - Linux x86_64: Ubuntu 24.04+, glibc 2.39, X11/Wayland — run `./run-kbe.sh`
             - Windows x86_64: MinGW build — run `kbe.exe`

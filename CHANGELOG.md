@@ -1,5 +1,17 @@
 # Changelog — KBE Studio fork
 
+## 0.6.2 — auto-updater migration and same-version rebuilds
+
+### Fixed
+
+* Auto-updating from r15 and older installations. Those releases shipped an
+  updater that only recognised `KBE-Studio-<version>-rNN-<platform>.zip`
+  asset names; the rolling `latest` release now includes temporary `-r0-`
+  bridge copies for 0.6.x so those installations can migrate once. Normal
+  0.6.x updaters prefer the regular names.
+* The updater now also compares the build commit when the version is
+  unchanged, so a rebuilt release with the same version is still offered.
+
 ## 0.6.1 — off-screen participant cursors
 
 ### Added

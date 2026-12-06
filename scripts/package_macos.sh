@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
-VERSION="0.6.1"
+VERSION="0.6.2"
 ARCH="${MACOS_ARCH:-$(uname -m)}"
 case "$ARCH" in
     arm64|aarch64) ARCH="arm64" ;;

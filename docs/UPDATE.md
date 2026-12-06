@@ -9,9 +9,17 @@ The portable archives include `tools/kbe_update.py` and a small launcher:
 | macOS | `./update.command` |
 
 Both launchers pass their arguments to the Python script. The script checks
-the rolling GitHub release, compares versions (for example `0.6.0` → `0.6.1`),
+the rolling GitHub release, compares versions (for example `0.6.1` → `0.6.2`),
 downloads the matching ZIP and replaces the installation directory. There is
 no third-party update server: only GitHub releases are used.
+
+## Updating from r15 or older
+
+r15 and older releases shipped an updater that only understood asset names
+containing `-rNN-`. The rolling release keeps temporary `-r0-` bridge copies
+for 0.6.x, so `./update.sh` from such an installation updates to the current
+0.6.x build once. After that the normal updater (0.6.x+) is installed and the
+bridge is no longer needed.
 
 ## Requirements
 

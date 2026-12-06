@@ -79,7 +79,7 @@ def revision_number(value: str) -> int:
 def parse_asset_name(name: str) -> tuple:
     """Return (version, revision, platform) from a release asset name.
 
-    Current releases use ``KBE-Studio-0.6.1-linux-x86_64.zip``.  The older
+    Current releases use ``KBE-Studio-0.6.2-linux-x86_64.zip``.  The older
     ``KBE-Studio-0.5.0-r15-...`` form is still accepted so that installations
     built before the switch can update themselves.
     """
@@ -156,6 +156,24 @@ def fetch_release(repository: str, token: str | None) -> dict:
     raise AssertionError("unreachable")
 
 
+def commit_matches(local: str, remote: str) -> bool:
+    """Compare short/full commit ids; missing ids count as a match."""
+    local = (local or "").strip().lower()
+    remote = (remote or "").strip().lower()
+    if not local or local in ("unknown", "?", "none"):
+        return True
+    if not remote:
+        return True
+    length = min(len(local), len(remote))
+    return local[:length] == remote[:length]
+
+
+def release_commit(release: dict) -> str:
+    match = re.search(r"Commit:\s*([0-9a-f]{7,40})",
+                      str(release.get("body") or ""), re.IGNORECASE)
+    return match.group(1) if match else ""
+
+
 def build_label(version: str, revision: str) -> str:
     """Human-readable version, keeping old ``0.5.0 r15`` labels working."""
     revision = (revision or "").strip()
@@ -173,8 +191,12 @@ def select_asset(assets: list, target_platform: str) -> dict | None:
         if not name.endswith("-" + target_platform + ".zip"):
             continue
         version, revision, _ = parse_asset_name(name)
-        candidates.append(((version_tuple(version), revision_number(revision)),
-                           asset))
+        # Prefer the normal (no-revision) asset over a legacy bridge copy with
+        # the same version.  The bridge exists only for pre-0.5.1 updaters.
+        is_bridge = re.search(r"-r\d+-", name) is not None
+        candidates.append(((version_tuple(version),
+                            0 if is_bridge else 1,
+                            revision_number(revision)), asset))
     if not candidates:
         return None
     candidates.sort(key=lambda item: item[0])
@@ -502,8 +524,11 @@ def main() -> int:
             parsed_version, revision_text, _ = parse_asset_name(asset["name"])
             new_version = version_tuple(parsed_version)
             new_revision = revision_number(revision_text)
-            if not args.force and (new_version, new_revision) \
-                    <= (current_version, current_revision):
+            newer = (new_version, new_revision) > (current_version, current_revision)
+            same = (new_version, new_revision) == (current_version, current_revision)
+            remote_commit = release_commit(release)
+            if not args.force and not newer and (
+                    not same or commit_matches(info["commit"], remote_commit)):
                 print("Already up to date.")
                 return 0
 
