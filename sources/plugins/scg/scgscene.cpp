@@ -125,6 +125,67 @@ bool SCgScene::isDrawing() const
     return mMode && mMode->isDrawing();
 }
 
+void SCgScene::normalizeContourHierarchy()
+{
+    QList<SCgContour*> contours;
+    for (QGraphicsItem *item : items())
+        if (item && item->type() == SCgContour::Type)
+        {
+            SCgContour *contour = static_cast<SCgContour*>(item);
+            if (!contour->isDead() && contour->scenePoints().size() >= 3)
+                contours.append(contour);
+        }
+
+    if (contours.size() < 2)
+        return;
+
+    QHash<SCgContour*, QPolygonF> polygons;
+    QHash<SCgContour*, qreal> areas;
+    for (SCgContour *contour : contours)
+    {
+        const QPolygonF polygon(contour->scenePoints());
+        polygons.insert(contour, polygon);
+        areas.insert(contour, qAbs(polygon.boundingRect().width() *
+                                   polygon.boundingRect().height()));
+    }
+
+    // Parents must be geometrically larger.  Choosing the smallest such
+    // contour gives the correct innermost parent and also repairs GWF files
+    // whose explicit parent attributes contradict the drawing.
+    for (SCgContour *contour : contours)
+    {
+        const QPolygonF polygon = polygons.value(contour);
+        const qreal area = areas.value(contour);
+        SCgContour *best = 0;
+        qreal bestArea = 0;
+
+        for (SCgContour *candidate : contours)
+        {
+            if (candidate == contour || areas.value(candidate) <= area)
+                continue;
+            const QPolygonF candidatePolygon = polygons.value(candidate);
+            bool containsAll = true;
+            for (const QPointF &point : contour->scenePoints())
+                if (!candidatePolygon.containsPoint(point, Qt::OddEvenFill))
+                {
+                    containsAll = false;
+                    break;
+                }
+            if (!containsAll)
+                continue;
+            const qreal candidateArea = areas.value(candidate);
+            if (!best || candidateArea < bestArea)
+            {
+                best = candidate;
+                bestArea = candidateArea;
+            }
+        }
+
+        if (contour->parentItem() != best)
+            contour->setParentItem(best);
+    }
+}
+
 SCgObject* SCgScene::objectAt(const QPointF &point) const
 {
     QList<QGraphicsItem*> itemList = items(point, Qt::IntersectsItemShape, Qt::DescendingOrder);
@@ -1309,6 +1370,8 @@ bool SCgScene::applyState(const QByteArray &state, QString *error)
         if (object && parent && object != parent)
             object->setParentItem(parent);
     }
+
+    normalizeContourHierarchy();
 
     // Refit every pair after the hierarchy has been restored.
     for (SCgObject *object : byUid)

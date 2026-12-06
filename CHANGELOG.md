@@ -1,5 +1,15 @@
 # Changelog — KBE Studio fork
 
+## 0.6.4 — nested contour hierarchy repair
+
+### Fixed
+
+* GWF files whose explicit contour parents contradict the drawn shapes are
+  normalised geometrically on load.  Moving any nested contour now moves its
+  own vertices, instead of clicking/selecting an overlapping outer contour.
+* The same geometric normalisation is applied after SCS import and remote
+  collaboration snapshots.
+
 ## 0.6.3 — dark-theme readability and parallel contour drawing
 
 ### Fixed

@@ -1485,6 +1485,7 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
         scene->deleteSelObjectsCommand(0, false);
     scene->clearSelection();
 
+    scene->normalizeContourHierarchy();
     scene->update();
     return true;
 }

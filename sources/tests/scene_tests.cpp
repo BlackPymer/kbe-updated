@@ -474,6 +474,38 @@ static void testScsBlankLinesKeepLayout()
     }
 }
 
+static void testNestedContourGeometryRepairsParenting()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+
+    QVector<QPointF> outerPoints;
+    outerPoints << QPointF(0, 0) << QPointF(500, 0)
+                << QPointF(500, 400) << QPointF(0, 400);
+    QVector<QPointF> innerPoints;
+    innerPoints << QPointF(120, 80) << QPointF(380, 80)
+                << QPointF(380, 320) << QPointF(120, 320);
+
+    SCgContour *outer = scene.createSCgContour(outerPoints);
+    SCgContour *inner = scene.createSCgContour(innerPoints);
+    CHECK(outer && inner, "nested contour test needs both contours");
+
+    // Simulate a GWF file whose explicit parents contradict the drawing:
+    // the large contour is stored as a child of the small one.
+    outer->setParentItem(inner);
+    scene.normalizeContourHierarchy();
+
+    CHECK(inner->parentItem() == outer,
+          "geometry must make the small contour a child of the large one");
+    CHECK(outer->parentItem() == 0,
+          "the large contour must become top-level again");
+
+    const QPointF before = inner->scenePos();
+    outer->setPos(outer->pos() + QPointF(70, 30));
+    CHECK(pointsClose(inner->scenePos(), before + QPointF(70, 30)),
+          "moving the repaired outer contour must move its child");
+}
+
 static void testScsEdgeKindsAndSuffixes()
 {
     const QString text = QStringLiteral(
@@ -875,6 +907,7 @@ int main(int argc, char *argv[])
     testScsRoundTrip();
     testScsPreservesExistingLayout();
     testScsBlankLinesKeepLayout();
+    testNestedContourGeometryRepairsParenting();
     testScsEdgeKindsAndSuffixes();
     testArrowToEdgeUsesMiddle();
     testScsPreservesContours();

@@ -13,6 +13,7 @@
 #include "scgbus.h"
 #include "scgcontour.h"
 #include "scgpair.h"
+#include "scgscene.h"
 
 DefaultSCgObjectBuilder::DefaultSCgObjectBuilder(QGraphicsScene* scene)
     : AbstractSCgObjectBuilder()
@@ -139,6 +140,12 @@ void DefaultSCgObjectBuilder::buildObjects(const AbstractSCgObjectBuilder::TypeT
 
         bus->setOwner(owner);
     }
+
+    // Some GWF files store parent ids that contradict the drawn geometry.
+    // Rebuild contour nesting from the shapes so moving an inner contour
+    // reliably moves its own children.
+    if (SCgScene *scene = qobject_cast<SCgScene*>(mScene))
+        scene->normalizeContourHierarchy();
 }
 
 void DefaultSCgObjectBuilder::setObjectInfo(SCgObject* obj, SCgObjectInfo* info)

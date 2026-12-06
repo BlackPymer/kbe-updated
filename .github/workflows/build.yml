@@ -138,7 +138,7 @@ jobs:
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          VERSION="0.6.3"
+          VERSION="0.6.4"
           NAME="KBE-Studio-${VERSION}-windows-x86_64"
           DIST="dist/$NAME"
 
@@ -248,7 +248,7 @@ jobs:
           sed -i 's/$/\r/' "$DIST/update.cmd"
 
           cat > "$DIST/README-Windows.txt" <<'EOF'
-          KBE Studio 0.6.3 — Windows x86_64
+          KBE Studio 0.6.4 — Windows x86_64
           =================================
 
           Запуск: kbe.exe
@@ -542,7 +542,7 @@ jobs:
 
       # Keep the rolling "latest" release free of obsolete builds: delete
       # assets whose names are not part of this run (for example r7 after
-      # the version moved to 0.6.3).
+      # the version moved to 0.6.4).
       - name: Prune stale assets from the rolling release
         if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
         env:
@@ -566,14 +566,14 @@ jobs:
 
       # Publishes a downloadable release:
       #  - branch build: updates the "latest" release
-      #  - tag build:   creates a versioned release (e.g. v0.6.3)
+      #  - tag build:   creates a versioned release (e.g. v0.6.4)
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && format('KBE Studio {0}', github.ref_name) || 'KBE Studio — latest build' }}
           body: |
-            Automated builds of KBE Studio 0.6.3 (Qt 5.15).
+            Automated builds of KBE Studio 0.6.4 (Qt 5.15).
 
             - Linux x86_64: Ubuntu 24.04+, glibc 2.39, X11/Wayland — run `./run-kbe.sh`
             - Windows x86_64: MinGW build — run `kbe.exe`

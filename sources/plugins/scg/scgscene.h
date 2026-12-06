@@ -79,6 +79,9 @@ public:
     //! True while a contour/arrow/bus path is being drawn.
     bool isDrawing() const;
 
+    //! Rebuild nested-contour parents from their geometry.
+    void normalizeContourHierarchy();
+
     //! Emit drawingFinished() from the mode implementation.
     void notifyDrawingFinished() { emit drawingFinished(); }
 
