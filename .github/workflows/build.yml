@@ -417,8 +417,9 @@ jobs:
         if: matrix.arch == 'x86_64'
         run: |
           set -euo pipefail
-          python3 -m pip install --quiet --user aqtinstall
-          python3 -m aqt install-qt mac desktop 5.15.2 clang_64 \
+          python3 -m venv "$RUNNER_TEMP/aqt-venv"
+          "$RUNNER_TEMP/aqt-venv/bin/pip" install --quiet aqtinstall
+          "$RUNNER_TEMP/aqt-venv/bin/aqt" install-qt mac desktop 5.15.2 clang_64 \
               --outputdir "$HOME/Qt"
           echo "QTDIR=$HOME/Qt/5.15.2/clang_64" >> "$GITHUB_ENV"
           echo "$HOME/Qt/5.15.2/clang_64/bin" >> "$GITHUB_PATH"
