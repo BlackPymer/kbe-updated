@@ -112,10 +112,14 @@ CollabServer::CollabServer(QObject *parent)
     , mPartyName(tr("KBE Live session"))
     , mRevision(0)
     , mApplyingRemote(false)
+    , mApplyPending(false)
     , mEditor(0)
 {
+    mApplyTimer = new QTimer(this);
+    mApplyTimer->setSingleShot(true);
+    connect(mApplyTimer, &QTimer::timeout, this, [this]() { applyPendingState(); });
     connect(mServer, &QTcpServer::newConnection, this, &CollabServer::onNewConnection);
-    mCursorTimer->setInterval(250);
+    mCursorTimer->setInterval(100);
     connect(mCursorTimer, &QTimer::timeout, this, &CollabServer::pollPresence);
 }
 
@@ -142,6 +146,9 @@ bool CollabServer::start(quint16 port, QString *error)
     mRevision = 0;
     mState = currentState();
     mHostBaseline = mState;
+    mApplyPending = false;
+    if (mApplyTimer)
+        mApplyTimer->stop();
     mPeerBaselines.clear();
     mPeers.clear();
     clearPresence();
@@ -199,6 +206,10 @@ void CollabServer::stop()
     mPeerBaselines.clear();
     mPeers.clear();
     mCursorTimer->stop();
+    mApplyPending = false;
+    if (mApplyTimer)
+        mApplyTimer->stop();
+    mEditor = 0;
     clearPresence();
 }
 
@@ -385,6 +396,9 @@ void CollabServer::setEditor(EditorInterface *editor)
     mEditor = editor;
     mState = currentState();
     mHostBaseline = mState;
+    mApplyPending = false;
+    if (mApplyTimer)
+        mApplyTimer->stop();
     if (isRunning() && !mCursorTimer->isActive())
         mCursorTimer->start();
     pollPresence();
@@ -531,26 +545,76 @@ void CollabServer::notifyLocalChange()
         return;
 
     const QByteArray state = mEditor->serializeDocument();
-    if (state.isEmpty() || state == mState)
+    if (state.isEmpty())
         return;
+    if (state == mState)
+    {
+        if (mApplyPending)
+        {
+            mApplyPending = false;
+            if (mApplyTimer)
+                mApplyTimer->stop();
+        }
+        mHostBaseline = mState;
+        return;
+    }
 
     const QByteArray local = state;
     const QByteArray merged = mergeSnapshots(mHostBaseline, local, mState, 0);
     mState = merged.isEmpty() ? local : merged;
-    mHostBaseline = mState;
     ++mRevision;
 
-    bool applied = true;
-    if (mEditor && mState != local)
+    if (mState == local)
     {
-        applied = mEditor->canAcceptRemoteState();
-        mApplyingRemote = true;
-        const bool ok = mEditor->deserializeDocument(mState);
-        mApplyingRemote = false;
-        applied = applied && ok;
-    }
-    if (applied)
+        // The local editor already contains the merged document.
         mHostBaseline = mState;
+        mApplyPending = false;
+        if (mApplyTimer)
+            mApplyTimer->stop();
+        return;
+    }
+
+    // Merged remote changes have to be applied to the host editor, but this
+    // method is often called from QUndoStack::indexChanged() while a command
+    // is still being pushed.  Never rebuild the scene synchronously there;
+    // defer until the current event handler has finished.
+    mApplyPending = true;
+    scheduleApply(0);
+}
+
+void CollabServer::scheduleApply(int delayMs)
+{
+    if (!mApplyTimer)
+    {
+        mApplyTimer = new QTimer(this);
+        mApplyTimer->setSingleShot(true);
+        connect(mApplyTimer, &QTimer::timeout, this, [this]() { applyPendingState(); });
+    }
+    mApplyTimer->start(delayMs);
+}
+
+void CollabServer::applyPendingState()
+{
+    if (!mEditor || !mApplyPending)
+        return;
+    if (!mEditor->canAcceptRemoteState())
+    {
+        scheduleApply(125);
+        return;
+    }
+
+    const QByteArray target = mState;
+    mApplyPending = false;
+    mApplyingRemote = true;
+    const bool ok = mEditor->deserializeDocument(target);
+    mApplyingRemote = false;
+    if (ok)
+    {
+        mHostBaseline = target;
+        emit stateApplied(true);
+    }
+    else
+        emit stateApplied(false);
 }
 
 QStringList CollabServer::participants() const
@@ -731,6 +795,7 @@ void CollabServer::handleRequest(QTcpSocket *socket, const Request &request)
         QJsonObject response;
         response["ok"] = true;
         response["color"] = cursor.color.name();
+        response["cursors"] = cursorsJson();
         sendResponse(socket, 200, "application/json",
                      QJsonDocument(response).toJson(QJsonDocument::Compact));
         return;
@@ -868,7 +933,9 @@ QByteArray CollabServer::mergePeerState(const QString &name, const QByteArray &s
         return QByteArray();
     }
 
-    const QByteArray hostBytes = currentState();
+    QByteArray hostBytes = mState;
+    if (hostBytes.isEmpty())
+        hostBytes = currentState();
     QJsonParseError hostError;
     QJsonObject hostRoot = QJsonDocument::fromJson(hostBytes, &hostError).object();
     if (hostRoot.isEmpty())
@@ -925,13 +992,36 @@ QByteArray CollabServer::mergePeerState(const QString &name, const QByteArray &s
 
     if (mEditor)
     {
-        const bool canApply = mEditor->canAcceptRemoteState();
-        mApplyingRemote = true;
-        const bool ok = mEditor->deserializeDocument(merged);
-        mApplyingRemote = false;
-        if (ok && canApply)
+        if (mEditor->serializeDocument() == merged)
+        {
             mHostBaseline = merged;
-        emit stateApplied(ok);
+            mApplyPending = false;
+            if (mApplyTimer)
+                mApplyTimer->stop();
+            emit stateApplied(true);
+        }
+        else if (mEditor->canAcceptRemoteState())
+        {
+            mApplyingRemote = true;
+            const bool ok = mEditor->deserializeDocument(merged);
+            mApplyingRemote = false;
+            if (ok)
+            {
+                mHostBaseline = merged;
+                mApplyPending = false;
+                if (mApplyTimer)
+                    mApplyTimer->stop();
+            }
+            emit stateApplied(ok);
+        }
+        else
+        {
+            // The host is drawing, dragging or has a modal dialog open.  Keep
+            // the merged state authoritative and apply it when interaction
+            // ends.
+            mApplyPending = true;
+            scheduleApply(125);
+        }
     }
 
     return merged;

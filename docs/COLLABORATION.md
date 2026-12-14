@@ -107,15 +107,18 @@ no CRDT and no offline branch merge — see the roadmap.
   the beacon; disable discovery by not using public networks if that matters.
 * HTTP/1.1, one request per connection (`Connection: close`). Works through
   HTTP proxies; no WebSocket module required.
-* Polling every 750 ms (`GET /state?since=REV`). A request returns
+* Polling every 200 ms (`GET /state?since=REV`). A request returns
   `{"unchanged":true}` when the revision did not change, so idle traffic is
   tiny.
 * Publishing is debounced by 180 ms (`POST /state`).
-* Pointer updates use `POST /cursor` at most every 250 ms and are included in
-  every `/state` response. Graph coordinates are scene coordinates, not screen
-  pixels, so each participant can zoom independently. In the SCS panel the
-  cursor is a text position instead. The host assigns each participant a
-  stable bright colour and expires cursors after 6 seconds without updates.
+* Pointer updates use `POST /cursor` every 100 ms while moving and are included
+  in every `/state` and `/cursor` response. Graph coordinates are scene
+  coordinates, not screen pixels, so each participant can zoom independently.
+  In the SCS panel the cursor is a text position instead. Remote cursors are
+  interpolated with a critically damped spring in the UI, so updates are
+  smooth and non-linear instead of teleporting between packets. The host
+  assigns each participant a stable bright colour and expires cursors after
+  6 seconds without updates.
 * The SCS text is regenerated from the merged graph on every participant, so
   an SCS edit made by one participant is visible in the other participant's
   SCS panel as well as in the graph.
@@ -263,8 +266,9 @@ Body:
 
 The host assigns and remembers a bright colour per participant, expires
 cursors after 6 seconds without updates and returns
-`{"ok":true,"color":"#ff2d95"}`. SCS carets send `"in_text":true` and a
-character offset in `text`.
+`{"ok":true,"color":"#ff2d95","cursors":[…]}` (the cursor table lets a moving
+client refresh remote pointers without waiting for the next `/state` poll).
+SCS carets send `"in_text":true` and a character offset in `text`.
 
 ### `GET /join?code=CODE`
 

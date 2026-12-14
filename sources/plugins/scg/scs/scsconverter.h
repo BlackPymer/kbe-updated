@@ -23,10 +23,35 @@ struct NodeSpec
     QString key;         //!< unique key inside the document (idtf or generated)
     QString idtf;        //!< identifier written to SCg (may be empty)
     QString typeAlias;   //!< SCg node type alias
-    QString content;     //!< link/string content
+    QString content;     //!< link/string content written in the SCS text
     QString mimeType;
     int contentType;     //!< SCgContent::ContType
     bool hasContent;
+    bool typeSpecified;  //!< type came from the SCS text
+
+    // Metadata stored in a `// kbe-node ...` comment for nodes whose
+    // identifier cannot be used verbatim (duplicates, empty, punctuation,
+    // surrounding whitespace).
+    bool hasMeta;
+    QString uid;
+    QString metaTypeAlias;
+    bool metaHasContent;
+    bool metaContentVisible;
+    QString metaMimeType;
+    QString metaFileName;
+    QString metaContentData;
+    int metaContentType;
+
+    NodeSpec()
+        : contentType(0)
+        , hasContent(false)
+        , typeSpecified(false)
+        , hasMeta(false)
+        , metaHasContent(false)
+        , metaContentVisible(false)
+        , metaContentType(0)
+    {
+    }
 };
 
 /*! An edge in the text representation. */

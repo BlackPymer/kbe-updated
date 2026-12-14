@@ -91,6 +91,7 @@ SCgView::SCgView(QWidget *parent, SCgWindow *window) :
     mActionSelectAll(0),
     mContextMenu(0),
     mContextObject(0),
+    mContextUid(),
     mWindow(window),
     isSceneRectControlled(false)
 {
@@ -363,6 +364,7 @@ void SCgView::updateActionsState(int idx)
     Q_UNUSED(idx);
 
     mContextObject = 0;
+    mContextUid = QUuid();
 
     if (!scene())
         return;
@@ -370,7 +372,10 @@ void SCgView::updateActionsState(int idx)
     QList <QGraphicsItem*> items = scene()->selectedItems();
     if(items.size() == 1)
         if(SCgObject::isSCgObjectType(items.first()->type()))
+        {
             mContextObject = static_cast<SCgObject*>(items.first());
+            mContextUid = mContextObject->uid();
+        }
 
     bool const nodeType = (mContextObject) && (mContextObject->type() == SCgNode::Type);
 
@@ -585,50 +590,77 @@ void SCgView::deleteSelected()
     static_cast<SCgScene*>(scene())->deleteSelObjectsCommand();
 }
 
+SCgObject *SCgView::resolveContextObject()
+{
+    if (!scene() || mContextUid.isNull())
+    {
+        mContextObject = 0;
+        return 0;
+    }
+    for (QGraphicsItem *item : scene()->items())
+    {
+        if (!item || !SCgObject::isSCgObjectType(item->type()))
+            continue;
+        SCgObject *object = static_cast<SCgObject*>(item);
+        if (object->uid() == mContextUid)
+        {
+            mContextObject = object;
+            return object;
+        }
+    }
+    mContextObject = 0;
+    return 0;
+}
+
 void SCgView::deleteJustContour()
 {
-    if (!mContextObject || mContextObject->type() != SCgContour::Type || !scene())
+    SCgObject *context = resolveContextObject();
+    if (!context || context->type() != SCgContour::Type || !scene())
         return;
 
-    SCgContour *contour = static_cast<SCgContour*>(mContextObject);
+    SCgContour *contour = static_cast<SCgContour*>(context);
     static_cast<SCgScene*>(scene())->deleteContourCommand(contour);
 }
 
 void SCgView::swapPairOrient()
 {
-    if (!mContextObject || mContextObject->type() != SCgPair::Type || !scene())
+    SCgObject *context = resolveContextObject();
+    if (!context || context->type() != SCgPair::Type || !scene())
         return;
 
-    SCgPair *pair = static_cast<SCgPair*>(mContextObject);
+    SCgPair *pair = static_cast<SCgPair*>(context);
     static_cast<SCgScene*>(scene())->swapPairOrientCommand(pair);
 }
 
 void SCgView::addBendPoint()
 {
-    if (!mContextObject || !scene())
+    SCgObject *context = resolveContextObject();
+    if (!context || !scene())
         return;
 
-    if (mContextObject->type() != SCgPair::Type &&
-        mContextObject->type() != SCgBus::Type &&
-        mContextObject->type() != SCgContour::Type)
+    if (context->type() != SCgPair::Type &&
+        context->type() != SCgBus::Type &&
+        context->type() != SCgContour::Type)
         return;
 
     static_cast<SCgScene*>(scene())->addPointCommand(
-                static_cast<SCgPointObject*>(mContextObject), mContextScenePos);
+                static_cast<SCgPointObject*>(context), mContextScenePos);
 }
 
 void SCgView::removeBendPoints()
 {
-    if (!mContextObject || mContextObject->type() != SCgPair::Type || !scene())
+    SCgObject *context = resolveContextObject();
+    if (!context || context->type() != SCgPair::Type || !scene())
         return;
 
     static_cast<SCgScene*>(scene())->removeBreakPointsCommand(
-                static_cast<SCgPair*>(mContextObject));
+                static_cast<SCgPair*>(context));
 }
 
 void SCgView::changeIdentifier()
 {
-    if (!mContextObject || !scene())
+    SCgObject *context = resolveContextObject();
+    if (!context || !scene())
         return;
 
     QDialog dialog(this);
@@ -652,7 +684,7 @@ void SCgView::changeIdentifier()
     QCompleter *completer = new QCompleter(static_cast<SCgScene*>(scene())->idtfList(), &dialog);
     completer->setCaseSensitivity(Qt::CaseInsensitive);
     lineEdit->setCompleter(completer);
-    QString oldIdtf = mContextObject->idtfValue();
+    QString oldIdtf = context->idtfValue();
 
     lineEdit->setText(oldIdtf);
     lineEdit->selectAll();
@@ -663,17 +695,19 @@ void SCgView::changeIdentifier()
     if (dialog.exec())
     {
         QString newIdtf = lineEdit->text();
-        if(oldIdtf != newIdtf)
-            static_cast<SCgScene*>(scene())->changeIdtfCommand(mContextObject, newIdtf);
+        SCgObject *target = resolveContextObject();
+        if (target && oldIdtf != newIdtf && target->idtfValue() != newIdtf)
+            static_cast<SCgScene*>(scene())->changeIdtfCommand(target, newIdtf);
     }
 }
 
 void SCgView::showTypeDialog()
 {
-    if (!mContextObject)
+    SCgObject *context = resolveContextObject();
+    if (!context)
         return;
 
-    SCgTypeSelectionDialog typeDialog(mContextObject->type());
+    SCgTypeSelectionDialog typeDialog(context->type());
 
     if (typeDialog.exec() == QDialog::Accepted)
         changeType(typeDialog.getChosenType());
@@ -681,26 +715,30 @@ void SCgView::showTypeDialog()
 
 void SCgView::changeType(const QString& newType)
 {
-    if (!mContextObject || !scene())
+    SCgObject *context = resolveContextObject();
+    if (!context || !scene())
         return;
 
-    static_cast<SCgScene*>(scene())->changeObjectTypeCommand(mContextObject, newType);
+    static_cast<SCgScene*>(scene())->changeObjectTypeCommand(context, newType);
 }
 
 void SCgView::changeContent()
 {
-    if (!mContextObject || mContextObject->type() != SCgNode::Type || !scene())
+    SCgObject *context = resolveContextObject();
+    if (!context || context->type() != SCgNode::Type || !scene())
         return;
 
-    SCgNode *node = static_cast<SCgNode*>(mContextObject);
+    SCgNode *node = static_cast<SCgNode*>(context);
     SCgContentChangeDialog dlg(node, this);
 
     if (dlg.exec() == QDialog::Accepted)
     {
         SCgContent::ContInfo info;
         dlg.contentInfo(info);
-        if (node->contentType() != SCgContent::Empty || info.type != SCgContent::Empty)
-            static_cast<SCgScene*>(scene())->changeContentDataCommand(node, info);
+        SCgNode *target = qgraphicsitem_cast<SCgNode*>(resolveContextObject());
+        if (target && (target->contentType() != SCgContent::Empty ||
+                       info.type != SCgContent::Empty))
+            static_cast<SCgScene*>(scene())->changeContentDataCommand(target, info);
     }
 }
 
@@ -709,10 +747,11 @@ void SCgView::setContentVisible(bool visibility)
     QAction* _sender = static_cast<QAction*>(sender());
     if (_sender == mActionShowContent)
     {
-        if (!mContextObject || mContextObject->type() != SCgNode::Type || !scene())
+        SCgObject *context = resolveContextObject();
+        if (!context || context->type() != SCgNode::Type || !scene())
             return;
 
-        SCgNode *node = static_cast<SCgNode*>(mContextObject);
+        SCgNode *node = static_cast<SCgNode*>(context);
 
         if(visibility != node->isContentVisible())
             static_cast<SCgScene*>(scene())->changeContentVisibilityCommand(node, visibility);
@@ -729,10 +768,11 @@ void SCgView::setContentVisible(bool visibility)
 
 void SCgView::deleteContent()
 {
-    if (!mContextObject || mContextObject->type() != SCgNode::Type || !scene())
+    SCgObject *context = resolveContextObject();
+    if (!context || context->type() != SCgNode::Type || !scene())
         return;
 
-    SCgNode* node = static_cast<SCgNode*> (mContextObject);
+    SCgNode* node = static_cast<SCgNode*> (context);
     SCgContent::ContInfo empty;
     static_cast<SCgScene*>(scene())->changeContentDataCommand(node, empty);
 }

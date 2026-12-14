@@ -47,6 +47,7 @@
 #include "commands/scgcommandminimizecontour.h"
 
 #include <QUrl>
+#include <QSet>
 #include <QFile>
 #include <QMessageBox>
 #include <QKeyEvent>
@@ -72,7 +73,8 @@ SCgScene::SCgScene(QUndoStack *undoStack, QObject *parent) :
     mIsGridDrawn(false),
     mIsIdtfModelDirty(true),
     mCursor(0,0),
-    mPreviousEditMode(Mode_Select)
+    mPreviousEditMode(Mode_Select),
+    mMousePressed(false)
 {
     mSceneModes.fill(0,(int)Mode_Count);
 
@@ -253,6 +255,7 @@ void SCgScene::mouseDoubleClickEvent(QGraphicsSceneMouseEvent *event)
 void SCgScene::mousePressEvent(QGraphicsSceneMouseEvent *event)
 {
     Q_ASSERT(mMode);
+    mMousePressed = true;
 
     mMode->mousePress(event);
     if (!event->isAccepted())
@@ -271,6 +274,7 @@ void SCgScene::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
 void SCgScene::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
 {
     Q_ASSERT(mMode);
+    mMousePressed = false;
 
     mMode->mouseRelease(event);
     if(!event->isAccepted())
@@ -1241,13 +1245,21 @@ bool SCgScene::applyState(const QByteArray &state, QString *error)
 
     clearSelection();
 
+    // Collect the top-level objects before deleting anything: deleting a
+    // contour also destroys its child items, and the original list contains
+    // pointers to those children as well.
+    QList<SCgObject*> oldTopLevel;
     const QList<QGraphicsItem*> oldItems = items();
     for (QGraphicsItem *item : oldItems)
     {
-        if (!item || item->parentItem() || !SCgObject::isSCgObjectType(item->type()))
+        if (!item || item->parentItem())
             continue;
-        delete item;
+        if (!SCgObject::isSCgObjectType(item->type()))
+            continue;
+        oldTopLevel.append(static_cast<SCgObject*>(item));
     }
+    for (SCgObject *object : oldTopLevel)
+        delete object;
 
     mIsIdtfModelDirty = true;
 
@@ -1338,28 +1350,60 @@ bool SCgScene::applyState(const QByteArray &state, QString *error)
             parents[uid] = json.value("parent").toString();
     }
 
-    // Pass 3: pairs (endpoints must already exist).
+    // Pass 3: pairs.  A pair may point at another pair (compound edges);
+    // JSON object order is UUID-sorted, so create them in dependency order.
+    QSet<QString> pendingPairUids;
     for (const QJsonObject &json : pairs)
     {
         const QString uid = json.value("uid").toString();
-        if (uid.isEmpty())
-            continue;
-        SCgObject *begin = byUid.value(json.value("begin").toString(), 0);
-        SCgObject *end = byUid.value(json.value("end").toString(), 0);
-        if (!begin || !end || begin == end)
-            continue;
+        if (!uid.isEmpty())
+            pendingPairUids.insert(uid);
+    }
+    QList<QJsonObject> pendingPairs = pairs;
+    while (!pendingPairs.isEmpty())
+    {
+        QList<QJsonObject> deferred;
+        bool progressed = false;
+        for (const QJsonObject &json : pendingPairs)
+        {
+            const QString uid = json.value("uid").toString();
+            if (uid.isEmpty())
+                continue;
+            const QString beginUid = json.value("begin").toString();
+            const QString endUid = json.value("end").toString();
+            SCgObject *begin = byUid.value(beginUid, 0);
+            SCgObject *end = byUid.value(endUid, 0);
+            if (!begin || !end)
+            {
+                if (begin == end && begin)
+                    continue;
+                const bool waitingForObject =
+                        (!begin && pendingPairUids.contains(beginUid)) ||
+                        (!end && pendingPairUids.contains(endUid));
+                if (waitingForObject)
+                    deferred.append(json);
+                continue;
+            }
+            if (begin == end)
+                continue;
 
-        const QVector<QPointF> points = pointsFromJson(json.value("points"));
-        SCgPair *pair = createSCgPair(begin, end, points);
-        pair->setUid(QUuid(uid));
-        pair->setTypeAlias(json.value("type_alias").toString("pair/const/pos/perm/orient/accessory"));
-        pair->setIdtfValue(json.value("idtf").toString());
-        pair->setBeginDot(float(json.value("begin_dot").toDouble()));
-        pair->setEndDot(float(json.value("end_dot").toDouble()));
+            const QVector<QPointF> points = pointsFromJson(json.value("points"));
+            SCgPair *pair = createSCgPair(begin, end, points);
+            pair->setUid(QUuid(uid));
+            pair->setTypeAlias(json.value("type_alias").toString("pair/const/pos/perm/orient/accessory"));
+            pair->setIdtfValue(json.value("idtf").toString());
+            pair->setBeginDot(float(json.value("begin_dot").toDouble()));
+            pair->setEndDot(float(json.value("end_dot").toDouble()));
 
-        byUid[uid] = pair;
-        if (json.contains("parent"))
-            parents[uid] = json.value("parent").toString();
+            byUid[uid] = pair;
+            pendingPairUids.remove(uid);
+            if (json.contains("parent"))
+                parents[uid] = json.value("parent").toString();
+            progressed = true;
+        }
+        if (!progressed)
+            break;
+        pendingPairs = deferred;
     }
 
     // Pass 4: parent contours.  Positions are mapped by SCgObject::itemChange.

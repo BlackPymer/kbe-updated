@@ -113,6 +113,8 @@ private:
 
     QByteArray currentState() const;
     QByteArray mergePeerState(const QString &name, const QByteArray &snapshot, QString *error = 0);
+    void scheduleApply(int delayMs);
+    void applyPendingState();
     QByteArray buildJoinPage(const QString &hostHeader = QString()) const;
     QString preferredAddress() const;
     QJsonArray cursorsJson() const;
@@ -132,6 +134,7 @@ private:
     QHash<QString, QColor> mCursorColors;
     QVector<CollaborationCursor> mLastCursors;
     QTimer *mCursorTimer;
+    QTimer *mApplyTimer;
 
     QString mLocalName;
     QString mCode;
@@ -140,6 +143,7 @@ private:
     QByteArray mHostBaseline;
     int mRevision;
     bool mApplyingRemote;
+    bool mApplyPending;
 
     EditorInterface *mEditor;
 };

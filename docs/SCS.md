@@ -65,6 +65,24 @@ The converter understands the practical part of SCS used by graph editors:
 An arrow whose endpoint is another arrow is attached to the middle of that
 arrow, as in the OSTIS SCg notation, rather than to its first or last point.
 
+## Stable nodes and duplicate identifiers
+
+SCS treats repeated identifiers as one node, while an SCg graph can contain
+several nodes with the same visible label, unnamed content nodes, or labels
+with punctuation/whitespace.  To keep those nodes distinct across edits the
+generator gives them synthetic tokens (`kbe_node_<uid>`) and emits a metadata
+comment:
+
+```text
+// kbe-node kbe_node_1a2b3c4d uid=<uuid> idtf=... type=... content=...
+```
+
+The comment preserves the original identifier, type, UUID and content, so
+editing SCS text updates the existing graph objects in place instead of
+deleting and recreating them at default positions.  Ordinary unique
+identifiers are still written verbatim, and default nodes are declared with
+`node <- sc_node;;` so isolated vertices are not lost.
+
 ## Contours
 
 SCg contours are represented as structure-like elements with membership

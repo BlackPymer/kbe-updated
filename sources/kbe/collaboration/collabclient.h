@@ -61,11 +61,13 @@ private:
     QUrl endpoint(const QString &path) const;
     bool applyServerState(const QByteArray &state);
     void fetchInfo();
+    void tryApplyDeferredState();
 
     QNetworkAccessManager *mNetwork;
     QTimer *mPollTimer;
     QTimer *mUploadTimer;
     QTimer *mCursorTimer;
+    QTimer *mDeferredTimer;
     QNetworkReply *mPollReply;
     QNetworkReply *mUploadReply;
     QNetworkReply *mCursorReply;
@@ -76,6 +78,9 @@ private:
     QStringList mParticipants;
     QVector<CollaborationCursor> mCursors;
     QByteArray mLastSent;
+    QByteArray mDeferredRemoteState;
+    QByteArray mUploadEditorState;
+    int mDeferredRevision;
     int mRevision;
     bool mApplyingRemote;
     bool mJoined;

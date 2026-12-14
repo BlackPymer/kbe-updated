@@ -7,10 +7,10 @@
 #pragma once
 
 #include "scgmode.h"
+#include "scgpointobject.h"
 #include <QMap>
 #include <QCursor>
-
-class SCgPointObject;
+#include <QPointer>
 
 class SCgSelectMode : public SCgMode
 {
@@ -55,7 +55,7 @@ private:
     //! Cursor for type cloning
     QCursor mCloningCursor;
     //! Currently controlled pointObject.
-    SCgPointObject* mCurrentPointObject;
+    QPointer<SCgPointObject> mCurrentPointObject;
     //! find nearest countour according to stack order for @p item
     SCgContour *findNearestParentContour(QGraphicsItem* item);
 

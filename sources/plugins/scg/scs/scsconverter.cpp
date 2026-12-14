@@ -15,6 +15,10 @@
 #include "scgcontent.h"
 
 #include <QColor>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QUrl>
 #include <QGraphicsItem>
 #include <QRegExp>
 #include <QSet>
@@ -288,6 +292,7 @@ QString keynodeType(const QString &idtf)
 QString typeToKeynode(const QString &alias)
 {
     static const QHash<QString, QString> map = {
+        {"node/const/general", "sc_node"},
         {"node/const/group", "sc_node_class"},
         {"node/const/material", "sc_node_material"},
         {"node/const/struct", "sc_node_struct"},
@@ -383,6 +388,73 @@ PairOp pairOpForType(const QString &typeAlias)
     return result;
 }
 
+struct NodeMeta
+{
+    QString token;
+    QString uid;
+    QString idtf;
+    QString typeAlias;
+    bool hasContent;
+    bool contentVisible;
+    int contentType;
+    QString mimeType;
+    QString fileName;
+    QString contentData;
+
+    NodeMeta()
+        : hasContent(false)
+        , contentVisible(false)
+        , contentType(0)
+    {
+    }
+};
+
+QString encodeMetaValue(const QString &value)
+{
+    return QString::fromLatin1(QUrl::toPercentEncoding(value));
+}
+
+QString decodeMetaValue(const QString &value)
+{
+    return QUrl::fromPercentEncoding(value.toUtf8());
+}
+
+QString encodeNodeContentMeta(SCgNode *node)
+{
+    if (!node)
+        return QString();
+    SCgContent::ContInfo info;
+    node->contentInfo(info);
+    if (info.type == SCgContent::Empty)
+        return QString();
+
+    QJsonObject content;
+    content["type"] = int(info.type);
+    content["mime"] = info.mimeType;
+    content["file"] = info.fileName;
+    content["visible"] = node->isContentVisible();
+    if (info.type == SCgContent::Data)
+        content["data"] = QString::fromLatin1(info.data.toByteArray().toBase64());
+    else
+        content["data"] = info.data.toString();
+    return QString::fromLatin1(QJsonDocument(content).toJson(QJsonDocument::Compact).toBase64());
+}
+
+void decodeNodeContentMeta(const QString &encoded, NodeMeta &meta)
+{
+    const QByteArray bytes = QByteArray::fromBase64(encoded.toLatin1());
+    const QJsonDocument document = QJsonDocument::fromJson(bytes);
+    if (!document.isObject())
+        return;
+    const QJsonObject content = document.object();
+    meta.hasContent = true;
+    meta.contentType = content.value("type").toInt();
+    meta.mimeType = content.value("mime").toString();
+    meta.fileName = content.value("file").toString();
+    meta.contentVisible = content.value("visible").toBool();
+    meta.contentData = content.value("data").toString();
+}
+
 class Parser
 {
 public:
@@ -398,6 +470,7 @@ public:
 private:
     Document mDocument;
     QHash<QString, Element> mAliases;
+    QHash<QString, NodeMeta> mNodeMeta;
     int mAnon;
     int mPairCounter;
 
@@ -458,12 +531,40 @@ private:
                 mDocument.contourManaged = true;
                 continue;
             }
-            if (!line.contains(QLatin1String("kbe-contour ")))
+            if (!line.contains(QLatin1String("kbe-contour ")) &&
+                !line.contains(QLatin1String("kbe-node ")))
                 continue;
 
             const QStringList tokens = line.mid(2).trimmed()
                     .split(QRegExp(QStringLiteral("\\s+")), QString::SkipEmptyParts);
-            if (tokens.size() < 2 || tokens.at(0) != QLatin1String("kbe-contour"))
+            if (tokens.size() < 2)
+                continue;
+
+            if (tokens.at(0) == QLatin1String("kbe-node"))
+            {
+                NodeMeta meta;
+                meta.token = tokens.at(1);
+                for (int i = 2; i < tokens.size(); ++i)
+                {
+                    const QString token = tokens.at(i);
+                    if (token.startsWith(QLatin1String("uid=")))
+                        meta.uid = token.mid(4);
+                    else if (token.startsWith(QLatin1String("idtf=")))
+                        meta.idtf = decodeMetaValue(token.mid(5));
+                    else if (token.startsWith(QLatin1String("type=")))
+                        meta.typeAlias = decodeMetaValue(token.mid(5));
+                    else if (token.startsWith(QLatin1String("content=")))
+                        decodeNodeContentMeta(token.mid(8), meta);
+                }
+                if (!meta.token.isEmpty())
+                {
+                    mNodeMeta.insert(meta.token, meta);
+                    addMetaNode(meta.token, meta);
+                }
+                continue;
+            }
+
+            if (tokens.at(0) != QLatin1String("kbe-contour"))
                 continue;
 
             ContourSpec &spec = ensureContourSpec(nodeKeyForIdtf(tokens.at(1)));
@@ -525,6 +626,7 @@ private:
             spec.idtf = idtf;
             spec.typeAlias = typeAlias.isEmpty()
                     ? QString::fromLatin1(kDefaultNodeType) : typeAlias;
+            spec.typeSpecified = !typeAlias.isEmpty();
             spec.content = content;
             spec.mimeType = mime;
             spec.contentType = contentType;
@@ -536,9 +638,39 @@ private:
         {
             NodeSpec &spec = mDocument.nodes[mDocument.nodeIndex[key]];
             if (spec.typeAlias == QLatin1String(kDefaultNodeType))
+            {
                 spec.typeAlias = typeAlias;
+                spec.typeSpecified = true;
+            }
         }
         return key;
+    }
+
+    Element addMetaNode(const QString &token, const NodeMeta &meta)
+    {
+        const QString key = nodeKeyForIdtf(token);
+        if (!mDocument.nodeIndex.contains(key))
+        {
+            NodeSpec spec;
+            spec.key = key;
+            spec.idtf = meta.idtf;
+            spec.typeAlias = QString::fromLatin1(kDefaultNodeType);
+            spec.uid = meta.uid;
+            spec.hasMeta = true;
+            spec.metaTypeAlias = meta.typeAlias;
+            if (meta.hasContent)
+            {
+                spec.metaHasContent = true;
+                spec.metaContentVisible = meta.contentVisible;
+                spec.metaMimeType = meta.mimeType;
+                spec.metaFileName = meta.fileName;
+                spec.metaContentData = meta.contentData;
+                spec.metaContentType = meta.contentType;
+            }
+            mDocument.nodeIndex[key] = mDocument.nodes.size();
+            mDocument.nodes.append(spec);
+        }
+        return Element(Element::Node, key, token);
     }
 
     Element addPair(const Element &begin, const Element &end,
@@ -560,6 +692,10 @@ private:
         QString text = raw.trimmed();
         if (text.isEmpty())
             return Element();
+
+        const auto metaIt = mNodeMeta.constFind(text);
+        if (metaIt != mNodeMeta.constEnd())
+            return addMetaNode(text, metaIt.value());
 
         if (text.startsWith(QLatin1Char('@')))
         {
@@ -821,6 +957,7 @@ private:
                 type.replace(QLatin1String("node/const/"),
                              QLatin1String("node/var/"));
             spec.typeAlias = type;
+            spec.typeSpecified = true;
             return object;
         }
         if (!objectType.isEmpty() && subject.kind == Element::Node &&
@@ -832,6 +969,7 @@ private:
                 type.replace(QLatin1String("node/const/"),
                              QLatin1String("node/var/"));
             spec.typeAlias = type;
+            spec.typeSpecified = true;
             return subject;
         }
 
@@ -933,12 +1071,14 @@ private:
                 mDocument.nodeIndex.contains(object.key))
             {
                 mDocument.nodes[mDocument.nodeIndex[object.key]].typeAlias = subjectType;
+                mDocument.nodes[mDocument.nodeIndex[object.key]].typeSpecified = true;
                 return;
             }
             if (!objectType.isEmpty() && subject.kind == Element::Node &&
                 mDocument.nodeIndex.contains(subject.key))
             {
                 mDocument.nodes[mDocument.nodeIndex[subject.key]].typeAlias = objectType;
+                mDocument.nodes[mDocument.nodeIndex[subject.key]].typeSpecified = true;
                 return;
             }
             addPair(subject, object, pairTypeFromLevel1(level1.at(1)));
@@ -960,10 +1100,12 @@ private:
 };
 
 QString expressionFor(SCgObject *object, QSet<SCgObject*> &visiting,
-                      QSet<SCgObject*> *referenced, int depth = 0);
+                      QSet<SCgObject*> *referenced,
+                      const QHash<SCgNode*, QString> &nodeKeys, int depth = 0);
 
 QString pairExpression(SCgPair *pair, QSet<SCgObject*> &visiting,
-                       QSet<SCgObject*> *referenced, int depth)
+                       QSet<SCgObject*> *referenced,
+                       const QHash<SCgNode*, QString> &nodeKeys, int depth)
 {
     if (!pair || depth > 32)
         return QStringLiteral("...");
@@ -973,21 +1115,26 @@ QString pairExpression(SCgPair *pair, QSet<SCgObject*> &visiting,
 
     const PairOp op = pairOpForType(pair->typeAlias());
     const QString begin = expressionFor(pair->beginObject(), visiting,
-                                        referenced, depth + 1);
+                                        referenced, nodeKeys, depth + 1);
     const QString end = expressionFor(pair->endObject(), visiting,
-                                      referenced, depth + 1);
+                                      referenced, nodeKeys, depth + 1);
     visiting.remove(pair);
     return QStringLiteral("(%1 %2 %3)").arg(begin, op.op, end);
 }
 
 QString expressionFor(SCgObject *object, QSet<SCgObject*> &visiting,
-                      QSet<SCgObject*> *referenced, int depth)
+                      QSet<SCgObject*> *referenced,
+                      const QHash<SCgNode*, QString> &nodeKeys, int depth)
 {
     if (!object)
         return QStringLiteral("...");
     if (object->type() == SCgNode::Type)
     {
         SCgNode *node = static_cast<SCgNode*>(object);
+        const QString key = nodeKeys.value(node);
+        if (!key.isEmpty())
+            return key;
+
         if (node->idtfValue().trimmed().isEmpty())
         {
             SCgContent::ContInfo info;
@@ -1011,9 +1158,71 @@ QString expressionFor(SCgObject *object, QSet<SCgObject*> &visiting,
         SCgPair *pair = static_cast<SCgPair*>(object);
         if (referenced)
             referenced->insert(pair);
-        return pairExpression(pair, visiting, referenced, depth);
+        return pairExpression(pair, visiting, referenced, nodeKeys, depth);
     }
     return QStringLiteral("...");
+}
+
+bool isPlainScsNodeToken(SCgNode *node)
+{
+    if (!node)
+        return false;
+    const QString idtf = node->idtfValue();
+    if (idtf.isEmpty() || idtf != idtf.trimmed())
+        return false;
+    if (idtf == QLatin1String("...") || idtf == QLatin1String("kbe_contour"))
+        return false;
+    if (!keynodeType(idtf).isEmpty())
+        return false;
+
+    const QChar first = idtf.at(0);
+    if (first == QLatin1Char('@') || first == QLatin1Char('_') ||
+        first == QLatin1Char('.') || first == QLatin1Char('"') ||
+        first == QLatin1Char('[') || first == QLatin1Char('('))
+        return false;
+
+    static const QString forbidden = QStringLiteral(";|:()[]{}<>=/\\@#\"\n\r\t");
+    for (const QChar c : idtf)
+        if (forbidden.contains(c))
+            return false;
+
+    const QString type = node->typeAlias();
+    const bool defaultType = type.isEmpty() || type == QLatin1String(kDefaultNodeType);
+    if (!defaultType && typeToKeynode(type).isEmpty())
+        return false;
+
+    const QChar last = idtf.at(idtf.size() - 1);
+    if (last == QLatin1Char('*'))
+    {
+        if (type != QLatin1String("node/const/relation") &&
+            type != QLatin1String("node/var/relation"))
+            return false;
+    }
+    else if (last == QLatin1Char('\'') || last == QChar(0x2019))
+    {
+        if (type != QLatin1String("node/const/role") &&
+            type != QLatin1String("node/var/role"))
+            return false;
+    }
+    else if (last == QLatin1Char('^'))
+    {
+        if (type != QLatin1String("node/const/group") &&
+            type != QLatin1String("node/var/group"))
+            return false;
+    }
+    return true;
+}
+
+QString syntheticNodeToken(SCgNode *node, QSet<QString> &usedTokens)
+{
+    const QString base = QStringLiteral("kbe_node_%1")
+            .arg(node->uid().toString(QUuid::WithoutBraces).left(8));
+    QString candidate = base;
+    int suffix = 2;
+    while (usedTokens.contains(candidate))
+        candidate = QStringLiteral("%1_%2").arg(base).arg(suffix++);
+    usedTokens.insert(candidate);
+    return candidate;
 }
 
 } // namespace
@@ -1058,6 +1267,30 @@ QString Converter::generate(SCgScene *scene)
             contours.append(static_cast<SCgContour*>(object));
     }
 
+    // Give every graph node a stable SCS token.  Identifiers that SCS would
+    // merge or misparse (duplicates, empty/content nodes, leading/trailing
+    // whitespace, punctuation) get a synthetic token plus a metadata comment.
+    QSet<QString> usedTokens;
+    for (SCgNode *node : nodes)
+        usedTokens.insert(node->idtfValue().trimmed());
+
+    QHash<SCgNode*, QString> nodeKeys;
+    QSet<QString> plainUsed;
+    for (SCgNode *node : nodes)
+    {
+        if (isPlainScsNodeToken(node))
+        {
+            const QString idtf = node->idtfValue();
+            if (!plainUsed.contains(idtf))
+            {
+                plainUsed.insert(idtf);
+                nodeKeys.insert(node, idtf);
+                continue;
+            }
+        }
+        nodeKeys.insert(node, syntheticNodeToken(node, usedTokens));
+    }
+
     QHash<SCgContour*, QString> contourIds;
     QSet<QString> usedContourIds;
     for (SCgContour *contour : contours)
@@ -1086,6 +1319,23 @@ QString Converter::generate(SCgScene *scene)
     QSet<SCgObject*> visiting;
     QStringList lines;
     lines.append(QStringLiteral("// kbe-contours-managed"));
+
+    for (SCgNode *node : nodes)
+    {
+        const QString key = nodeKeys.value(node);
+        if (key.isEmpty() || key == node->idtfValue())
+            continue;
+
+        QString line = QStringLiteral("// kbe-node %1 uid=%2 idtf=%3 type=%4")
+                .arg(key,
+                     node->uid().toString(QUuid::WithoutBraces),
+                     encodeMetaValue(node->idtfValue()),
+                     encodeMetaValue(node->typeAlias()));
+        const QString content = encodeNodeContentMeta(node);
+        if (!content.isEmpty())
+            line += QStringLiteral(" content=%1").arg(content);
+        lines.append(line);
+    }
 
     for (SCgContour *contour : contours)
     {
@@ -1118,7 +1368,8 @@ QString Converter::generate(SCgScene *scene)
             if (child->type() == SCgContour::Type)
                 childExpression = contourIds.value(static_cast<SCgContour*>(child));
             else
-                childExpression = expressionFor(child, visiting, &referencedPairs);
+                childExpression = expressionFor(child, visiting, &referencedPairs,
+                                                nodeKeys);
             if (!childExpression.isEmpty())
                 lines.append(QStringLiteral("%1 -> %2;;").arg(id, childExpression));
         }
@@ -1127,9 +1378,9 @@ QString Converter::generate(SCgScene *scene)
     for (SCgNode *node : nodes)
     {
         const QString keynode = typeToKeynode(node->typeAlias());
-        if (!keynode.isEmpty() && !node->idtfValue().trimmed().isEmpty())
+        if (!keynode.isEmpty())
             lines.append(QStringLiteral("%1 <- %2;;")
-                         .arg(node->idtfValue().trimmed(), keynode));
+                         .arg(nodeKeys.value(node), keynode));
     }
 
     const auto endpoint = [](SCgObject *object) -> SCgObject* {
@@ -1153,9 +1404,9 @@ QString Converter::generate(SCgScene *scene)
         const PairOp op = pairOpForType(pair->typeAlias());
         visiting.clear();
         const QString begin = expressionFor(beginObject, visiting,
-                                            &referencedPairs);
+                                            &referencedPairs, nodeKeys);
         const QString end = expressionFor(endObject, visiting,
-                                          &referencedPairs);
+                                          &referencedPairs, nodeKeys);
         lines.append(QStringLiteral("%1 %2 %3;;").arg(begin, op.op, end));
     }
 
@@ -1176,7 +1427,8 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
     }
 
     QHash<QString, SCgNode*> nodesByKey;
-    QHash<QString, SCgNode*> oldNodesByIdtf;
+    QHash<QString, QList<SCgNode*> > oldNodesByIdtf;
+    QHash<QString, SCgNode*> oldNodesByUid;
     QSet<SCgNode*> usedNodes;
     QList<SCgNode*> oldAnonymous;
 
@@ -1187,22 +1439,77 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
         SCgNode *node = static_cast<SCgNode*>(item);
         if (node->isDead())
             continue;
+        if (!node->uid().isNull())
+            oldNodesByUid.insert(node->uid().toString(QUuid::WithoutBraces), node);
         if (!node->idtfValue().trimmed().isEmpty())
-            oldNodesByIdtf.insert(node->idtfValue(), node);
+            oldNodesByIdtf[node->idtfValue()].append(node);
         else
             oldAnonymous.append(node);
         usedNodes.insert(node); // will be pruned below
     }
 
-    int autoIndex = 0;
-    for (const NodeSpec &spec : document.nodes)
+    // Match nodes by stable UUID first (metadata), then by identifier in
+    // document order (duplicates must not collapse onto one old node), then
+    // anonymous placeholders.
+    QVector<SCgNode*> assignedNodes(document.nodes.size(), 0);
+    QSet<SCgNode*> claimedNodes;
+    for (int i = 0; i < document.nodes.size(); ++i)
     {
-        SCgNode *node = 0;
+        const NodeSpec &spec = document.nodes.at(i);
+        if (spec.uid.isEmpty())
+            continue;
+        const QUuid uid(spec.uid);
+        if (uid.isNull())
+            continue;
+        SCgNode *node = oldNodesByUid.value(uid.toString(QUuid::WithoutBraces), 0);
+        if (node && !claimedNodes.contains(node))
+        {
+            assignedNodes[i] = node;
+            claimedNodes.insert(node);
+        }
+    }
+    for (int i = 0; i < document.nodes.size(); ++i)
+    {
+        if (assignedNodes.at(i))
+            continue;
+        const NodeSpec &spec = document.nodes.at(i);
+        if (spec.idtf.isEmpty())
+            continue;
+        const QList<SCgNode*> candidates = oldNodesByIdtf.value(spec.idtf);
+        for (SCgNode *candidate : candidates)
+        {
+            if (!candidate || claimedNodes.contains(candidate))
+                continue;
+            assignedNodes[i] = candidate;
+            claimedNodes.insert(candidate);
+            break;
+        }
+    }
+    int anonymousIndex = 0;
+    for (int i = 0; i < document.nodes.size(); ++i)
+    {
+        if (assignedNodes.at(i))
+            continue;
+        const NodeSpec &spec = document.nodes.at(i);
         if (!spec.idtf.isEmpty())
-            node = oldNodesByIdtf.value(spec.idtf, 0);
-        else if (!oldAnonymous.isEmpty())
-            node = oldAnonymous.takeFirst();
+            continue;
+        while (anonymousIndex < oldAnonymous.size() &&
+               claimedNodes.contains(oldAnonymous.at(anonymousIndex)))
+            ++anonymousIndex;
+        if (anonymousIndex < oldAnonymous.size())
+        {
+            SCgNode *node = oldAnonymous.at(anonymousIndex++);
+            assignedNodes[i] = node;
+            claimedNodes.insert(node);
+        }
+    }
 
+    int autoIndex = 0;
+    for (int i = 0; i < document.nodes.size(); ++i)
+    {
+        const NodeSpec &spec = document.nodes.at(i);
+        SCgNode *node = assignedNodes.at(i);
+        const bool matchedOld = node != 0;
         if (!node)
         {
             // The SCS panel takes the right half of the window; a two-column
@@ -1212,12 +1519,32 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
             const QPointF pos(160 + column * 190, 120 + row * 130);
             node = scene->createSCgNode(pos);
             ++autoIndex;
+            if (!spec.uid.isEmpty())
+            {
+                const QUuid uid(spec.uid);
+                if (!uid.isNull())
+                    node->setUid(uid);
+            }
         }
 
+        const bool hadIdtf = !node->idtfValue().trimmed().isEmpty();
         node->setIdtfValue(spec.idtf);
-        node->setTypeAlias(spec.typeAlias.isEmpty()
-                           ? QString::fromLatin1(kDefaultNodeType)
-                           : spec.typeAlias);
+        if (matchedOld && spec.hasMeta && !spec.typeSpecified)
+        {
+            // Keep the existing type; unrepresentable legacy aliases are
+            // not encoded as SCS keynodes.
+        }
+        else if (!matchedOld && spec.hasMeta && !spec.typeSpecified &&
+                 !spec.metaTypeAlias.isEmpty())
+        {
+            node->setTypeAlias(spec.metaTypeAlias);
+        }
+        else
+        {
+            node->setTypeAlias(spec.typeAlias.isEmpty()
+                               ? QString::fromLatin1(kDefaultNodeType)
+                               : spec.typeAlias);
+        }
 
         if (spec.hasContent)
         {
@@ -1231,13 +1558,33 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
                              QString(),
                              SCgContent::ContType(spec.contentType));
         }
-        else
+        else if (spec.hasMeta && spec.metaHasContent)
+        {
+            QVariant data;
+            if (spec.metaContentType == int(SCgContent::Data))
+                data = QVariant(QByteArray::fromBase64(spec.metaContentData.toLatin1()));
+            else if (spec.metaContentType == int(SCgContent::Int))
+                data = QVariant(spec.metaContentData.toInt());
+            else if (spec.metaContentType == int(SCgContent::Real))
+                data = QVariant(spec.metaContentData.toDouble());
+            else
+                data = QVariant(spec.metaContentData);
+            node->setContent(spec.metaMimeType, data, spec.metaFileName,
+                             SCgContent::ContType(spec.metaContentType));
+            if (spec.metaContentVisible)
+                node->showContent();
+            else
+                node->hideContent();
+        }
+        else if (matchedOld && !hadIdtf)
         {
             SCgContent::ContInfo info;
             node->contentInfo(info);
             if (info.type != SCgContent::Empty)
                 node->setContent(QString(), QVariant(), QString(), SCgContent::Empty);
         }
+        // Named nodes with content have no SCS syntax for their content;
+        // keep the existing content when the node is matched.
 
         nodesByKey.insert(spec.key, node);
         usedNodes.remove(node);

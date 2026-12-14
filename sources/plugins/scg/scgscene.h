@@ -78,6 +78,8 @@ public:
 
     //! True while a contour/arrow/bus path is being drawn.
     bool isDrawing() const;
+    //! True while a mouse button is held on the canvas.
+    bool isUserInteracting() const { return mMousePressed; }
 
     //! Rebuild nested-contour parents from their geometry.
     void normalizeContourHierarchy();
@@ -415,6 +417,9 @@ private:
 private:
     //! previous edit mode
     EditMode mPreviousEditMode;
+
+    //! Mouse button tracking for deferred collaboration updates.
+    bool mMousePressed;
 
 protected:
     /* mouse events */

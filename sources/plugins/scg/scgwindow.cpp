@@ -38,6 +38,9 @@
 #include <QSignalBlocker>
 #include <QEvent>
 #include <QMouseEvent>
+#include <QTimer>
+#include <QElapsedTimer>
+#include <cmath>
 
 #include "scs/scspanel.h"
 #include "scs/scsconverter.h"
@@ -97,6 +100,8 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     , mLocalCursorVisible(false)
     , mLocalCursorInText(false)
     , mLocalCursorText(-1)
+    , mCursorAnimationTimer(0)
+    , mCursorAnimationLastMs(0)
     , mStatusBarWidget(0)
     , mStatusMode(0)
     , mStatusStats(0)
@@ -109,6 +114,15 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     , mActionFind(0)
 {
     setWindowTitle(_windowTitle + QStringLiteral("[*]"));
+    mCursorAnimationClock.start();
+    mCursorAnimationTimer = new QTimer(this);
+    mCursorAnimationTimer->setInterval(16);
+    connect(mCursorAnimationTimer, &QTimer::timeout, this, [this]() {
+        advanceCursorAnimations(mCursorAnimationClock.elapsed());
+        pushAnimatedCursors();
+        if (!cursorsAreAnimating())
+            mCursorAnimationTimer->stop();
+    });
 
     mUndoStack = new QUndoStack(this);
     /////////////////////////////////////////////////
@@ -214,6 +228,13 @@ SCgWindow::~SCgWindow()
     delete mToolBar;
     mToolBar = 0;
 
+    // Deleting the undo stack emits indexChanged(); do not fire collaboration
+    // notifications while the window's other members are being destroyed.
+    if (mUndoStack)
+    {
+        mUndoStack->blockSignals(true);
+        mUndoStack->disconnect(this);
+    }
     delete mUndoStack;
     mUndoStack = 0;
 
@@ -550,12 +571,160 @@ bool SCgWindow::localCollaborationCursor(CollaborationCursor *cursor) const
 
 void SCgWindow::setCollaborationCursors(const QVector<CollaborationCursor> &cursors)
 {
+    const qint64 now = mCursorAnimationClock.elapsed();
+    advanceCursorAnimations(now);
+
+    mCursorTargets = cursors;
+    QSet<QString> activeNames;
+    for (const CollaborationCursor &target : cursors)
+    {
+        activeNames.insert(target.name);
+        QHash<QString, CursorAnimationState>::iterator it =
+                mCursorAnimations.find(target.name);
+        if (it == mCursorAnimations.end())
+        {
+            CursorAnimationState state;
+            state.cursor = target;
+            state.position = target.scenePosition;
+            state.sceneTarget = target.scenePosition;
+            state.textPosition = target.textPosition;
+            state.textTarget = target.textPosition;
+            mCursorAnimations.insert(target.name, state);
+            continue;
+        }
+
+        CursorAnimationState &state = it.value();
+        const bool modeChanged = (state.cursor.inText != target.inText);
+        const bool reappeared = (!state.cursor.visible && target.visible);
+
+        state.cursor.name = target.name;
+        state.cursor.color = target.color;
+        state.cursor.inText = target.inText;
+        state.cursor.visible = target.visible;
+        state.sceneTarget = target.scenePosition;
+        state.textTarget = target.textPosition;
+
+        if (modeChanged || reappeared)
+        {
+            // Jumping between the graph and the SCS panel (or returning from
+            // outside the viewport) should not fly across the whole window.
+            state.position = target.scenePosition;
+            state.velocity = QPointF();
+            state.textPosition = target.textPosition;
+            state.textVelocity = 0.0;
+        }
+    }
+
+    for (auto it = mCursorAnimations.begin(); it != mCursorAnimations.end(); )
+    {
+        if (!activeNames.contains(it.key()))
+            it = mCursorAnimations.erase(it);
+        else
+            ++it;
+    }
+
+    advanceCursorAnimations(now);
+    pushAnimatedCursors();
+    if (cursorsAreAnimating())
+    {
+        if (!mCursorAnimationTimer->isActive())
+            mCursorAnimationTimer->start();
+    }
+    else
+        mCursorAnimationTimer->stop();
+}
+
+void SCgWindow::advanceCursorAnimations(qint64 nowMs)
+{
+    qint64 elapsedMs = nowMs - mCursorAnimationLastMs;
+    if (mCursorAnimationLastMs == 0 || elapsedMs < 0)
+        elapsedMs = 0;
+    mCursorAnimationLastMs = nowMs;
+    if (elapsedMs <= 0 || mCursorAnimations.isEmpty())
+        return;
+
+    const qreal dt = qMin<qreal>(elapsedMs / 1000.0, 0.25);
+    // Critically damped spring: smooth, non-linear easing with continuous
+    // velocity, so retargeting mid-motion never looks like a teleport.
+    const qreal omega = 24.0;
+    const qreal decay = std::exp(-omega * dt);
+
+    for (auto it = mCursorAnimations.begin(); it != mCursorAnimations.end(); ++it)
+    {
+        CursorAnimationState &state = it.value();
+        if (!state.cursor.visible)
+            continue;
+
+        if (state.cursor.inText)
+        {
+            const qreal delta = state.textPosition - state.textTarget;
+            const qreal temp = (state.textVelocity + omega * delta) * dt;
+            state.textVelocity = (state.textVelocity - omega * temp) * decay;
+            state.textPosition = state.textTarget + (delta + temp) * decay;
+            if (qAbs(state.textPosition - state.textTarget) < 0.005 &&
+                qAbs(state.textVelocity) < 0.05)
+            {
+                state.textPosition = state.textTarget;
+                state.textVelocity = 0.0;
+            }
+        }
+        else
+        {
+            const QPointF delta = state.position - state.sceneTarget;
+            const QPointF temp = (state.velocity + omega * delta) * dt;
+            state.velocity = (state.velocity - omega * temp) * decay;
+            state.position = state.sceneTarget + (delta + temp) * decay;
+            if (QLineF(state.position, state.sceneTarget).length() < 0.01 &&
+                state.velocity.manhattanLength() < 0.05)
+            {
+                state.position = state.sceneTarget;
+                state.velocity = QPointF();
+            }
+        }
+    }
+}
+
+bool SCgWindow::cursorsAreAnimating() const
+{
+    for (auto it = mCursorAnimations.constBegin(); it != mCursorAnimations.constEnd(); ++it)
+    {
+        const CursorAnimationState &state = it.value();
+        if (!state.cursor.visible)
+            continue;
+        if (state.cursor.inText)
+        {
+            if (qAbs(state.textPosition - state.textTarget) >= 0.005 ||
+                qAbs(state.textVelocity) >= 0.05)
+                return true;
+        }
+        else if (QLineF(state.position, state.sceneTarget).length() >= 0.01 ||
+                 state.velocity.manhattanLength() >= 0.05)
+            return true;
+    }
+    return false;
+}
+
+void SCgWindow::pushAnimatedCursors()
+{
+    QVector<CollaborationCursor> display;
+    display.reserve(mCursorTargets.size());
+    for (const CollaborationCursor &target : mCursorTargets)
+    {
+        auto it = mCursorAnimations.constFind(target.name);
+        if (it == mCursorAnimations.constEnd())
+            continue;
+        CollaborationCursor cursor = target;
+        cursor.scenePosition = it.value().position;
+        cursor.textPosition = qRound(it.value().textPosition);
+        display.append(cursor);
+    }
+
     if (mView)
-        mView->setCollaborationCursors(cursors);
+        mView->setCollaborationCursors(display);
     if (mScsPanel)
-        mScsPanel->setCollaborationCursors(cursors);
+        mScsPanel->setCollaborationCursors(display);
     if (mMinimap)
-        mMinimap->setCollaborationCursors(cursors);
+        mMinimap->setCollaborationCursors(display);
 }
 
 bool SCgWindow::eventFilter(QObject *watched, QEvent *event)
@@ -889,7 +1058,15 @@ QByteArray SCgWindow::serializeDocument() const
 
 bool SCgWindow::canAcceptRemoteState() const
 {
-    return !mScene || !mScene->isDrawing();
+    if (!mScene)
+        return true;
+    if (mScene->isDrawing() || mScene->isUserInteracting())
+        return false;
+    // Do not replace the scene while a modal dialog or context menu is open:
+    // its actions hold pointers to the current objects.
+    if (QApplication::activeModalWidget() || QApplication::activePopupWidget())
+        return false;
+    return true;
 }
 
 bool SCgWindow::deserializeDocument(const QByteArray &state)
@@ -897,11 +1074,11 @@ bool SCgWindow::deserializeDocument(const QByteArray &state)
     if (!mScene || state.isEmpty())
         return false;
 
-    // A remote snapshot replaces the scene and would cancel a contour, arrow
-    // or bus that the user is currently drawing.  The collaboration layer
-    // checks canAcceptRemoteState() and merges local changes afterwards.
-    if (mScene->isDrawing())
-        return true;
+    // A remote snapshot replaces the scene and would cancel a gesture or
+    // invalidate an open dialog.  The collaboration layer checks
+    // canAcceptRemoteState() and retries when the interaction is over.
+    if (!canAcceptRemoteState())
+        return false;
 
     const QTransform oldTransform = mView->transform();
     const QPointF oldCenter = mView->mapToScene(mView->viewport()->rect().center());

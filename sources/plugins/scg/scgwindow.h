@@ -11,6 +11,8 @@
 
 #include <QToolBox>
 #include <QMap>
+#include <QHash>
+#include <QElapsedTimer>
 
 class SCgMinimap;
 class SCgView;
@@ -22,6 +24,7 @@ class QLineEdit;
 class QLabel;
 class QSplitter;
 class SCgFindWidget;
+class QTimer;
 
 class SCgWindow : public QWidget,
                   public EditorInterface
@@ -135,6 +138,29 @@ private:
      */
     void find(const QString &ttf, bool forward, bool checkCurrent = false);
 
+    //! Smoothly interpolate remote cursor positions between updates.
+    struct CursorAnimationState
+    {
+        CollaborationCursor cursor;
+        QPointF position;
+        QPointF velocity;
+        QPointF sceneTarget;
+        qreal textPosition;
+        qreal textVelocity;
+        qreal textTarget;
+
+        CursorAnimationState()
+            : textPosition(-1.0)
+            , textVelocity(0.0)
+            , textTarget(-1.0)
+        {
+        }
+    };
+
+    void advanceCursorAnimations(qint64 nowMs);
+    bool cursorsAreAnimating() const;
+    void pushAnimatedCursors();
+
     //! Graphics view
     SCgView *mView;
     SCgScene *mScene;
@@ -175,6 +201,13 @@ private:
     bool mLocalCursorInText;
     QPointF mLocalCursorScene;
     int mLocalCursorText;
+
+    //! Remote collaborator cursor targets and smooth display state.
+    QVector<CollaborationCursor> mCursorTargets;
+    QHash<QString, CursorAnimationState> mCursorAnimations;
+    QTimer *mCursorAnimationTimer;
+    QElapsedTimer mCursorAnimationClock;
+    qint64 mCursorAnimationLastMs;
 
     //! Bottom status strip (mode / object count / zoom)
     QWidget *mStatusBarWidget;

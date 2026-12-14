@@ -1,5 +1,29 @@
 # Changelog — KBE Studio fork
 
+## Unreleased — live collaboration and SCS stability
+
+### Fixed
+
+* Editing SCS code no longer scatters or merges vertices: duplicate
+  identifiers, unnamed/content nodes, padded or punctuated identifiers keep
+  their UUIDs, positions, type and content via `kbe-node` metadata.  Isolated
+  default nodes are emitted as `sc_node` so they are not dropped.
+* Changing a node or arrow in a live session no longer crashes:
+  collaboration snapshots are deferred while the mouse is held, during
+  drawing, and while a modal dialog or context menu is open; the merged state
+  is applied after the interaction finishes.
+* Host edits are merged and applied outside `QUndoStack::indexChanged`, so a
+  pending remote change can no longer rebuild the scene while a command is
+  being pushed.  Guest edits made during a host gesture are preserved.
+* Context-menu actions and dialogs resolve their target object by stable UUID
+  after nested event loops, avoiding stale item pointers after a scene rebuild.
+* `SCgScene::applyState` deletes top-level items safely and restores chained
+  (arrow-to-arrow) pairs regardless of UUID ordering; closing an editor with
+  undo history no longer fires collaboration callbacks during teardown.
+* Live participant cursors no longer jump between sparse updates: pointers are
+  sent/polled more often (100 ms / 200 ms) and remote graph, minimap and SCS
+  carets are interpolated in the UI with a smooth critically damped spring.
+
 ## 0.6.4 — nested contour hierarchy repair
 
 ### Fixed

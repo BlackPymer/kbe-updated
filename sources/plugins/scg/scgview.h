@@ -10,6 +10,7 @@
 
 #include <QGraphicsView>
 #include <QVector>
+#include <QUuid>
 
 class SCgWindow;
 class SCgObject;
@@ -101,6 +102,10 @@ private:
     QMenu *mContextMenu;
     //! Pointer to object for witch one context menu created
     SCgObject *mContextObject;
+    //! Stable identity of the context object (survives scene rebuilds).
+    QUuid mContextUid;
+    //! Resolve the current context object by UID, or return null.
+    SCgObject *resolveContextObject();
     QPointF mContextScenePos;
     SCgWindow *mWindow;
 

@@ -874,6 +874,166 @@ static void testGwfRoundTripKeepsUid()
           "loading a document must not leave nodes selected");
 }
 
+static void testSerializationChainedPairs()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+
+    SCgNode *a = scene.createSCgNode(QPointF(40, 60));
+    a->setIdtfValue("chain_a");
+    SCgNode *b = scene.createSCgNode(QPointF(260, 60));
+    b->setIdtfValue("chain_b");
+    SCgPair *base = scene.createSCgPair(a, b,
+                                        QVector<QPointF>() << QPointF(40, 60)
+                                                           << QPointF(260, 60));
+    SCgPair *compound = scene.createSCgPair(b, base,
+                                            QVector<QPointF>() << QPointF(260, 60)
+                                                               << QPointF(150, 60));
+    const QUuid compoundUid = compound->uid();
+    const QUuid baseUid = base->uid();
+
+    const QByteArray state = scene.serializeState();
+    QUndoStack undo2;
+    SCgScene scene2(&undo2);
+    QString error;
+    CHECK(scene2.applyState(state, &error),
+          qPrintable(QString("chained-pair state must apply: %1").arg(error)));
+
+    int pairs = 0;
+    for (QGraphicsItem *item : scene2.items())
+        if (item->type() == SCgPair::Type)
+            ++pairs;
+    CHECK(pairs == 2, "compound arrow must survive a live-state round trip");
+
+    SCgObject *base2 = findObjectByUid(scene2, baseUid);
+    SCgObject *compound2 = findObjectByUid(scene2, compoundUid);
+    CHECK(base2 && compound2, "both chained pairs must be restored");
+    if (base2 && compound2)
+    {
+        SCgPair *compoundPair = static_cast<SCgPair*>(compound2);
+        CHECK(compoundPair->beginObject() != 0 && compoundPair->endObject() == base2,
+              "compound arrow must keep its target arrow endpoint");
+    }
+
+    // Applying over an existing scene must also be safe repeatedly.
+    CHECK(scene2.applyState(state, &error), "re-applying chained state must succeed");
+    CHECK(scene2.applyState(state, &error), "repeated state apply must not crash");
+}
+
+static void testScsPreservesDuplicateAndSpecialNodes()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+
+    SCgNode *dup1 = scene.createSCgNode(QPointF(120, 80));
+    dup1->setIdtfValue("same_name");
+    SCgNode *dup2 = scene.createSCgNode(QPointF(380, 90));
+    dup2->setIdtfValue("same_name");
+    SCgNode *padded = scene.createSCgNode(QPointF(170, 260));
+    padded->setIdtfValue(QStringLiteral("  padded name  "));
+    SCgNode *punct = scene.createSCgNode(QPointF(430, 290));
+    punct->setIdtfValue(QStringLiteral("a;b -> c"));
+    SCgNode *anon1 = scene.createSCgNode(QPointF(240, 420));
+    anon1->setIdtfValue(QString());
+    anon1->setContent(QStringLiteral("text/plain"), QVariant(QStringLiteral("hello")),
+                      QString(), SCgContent::String);
+    SCgNode *anon2 = scene.createSCgNode(QPointF(500, 430));
+    anon2->setIdtfValue(QString());
+    anon2->setContent(QStringLiteral("text/plain"), QVariant(QStringLiteral("hello")),
+                      QString(), SCgContent::String);
+    SCgNode *isolated = scene.createSCgNode(QPointF(620, 520));
+    isolated->setIdtfValue("isolated_node");
+
+    const QVector<SCgNode*> original = {dup1, dup2, padded, punct, anon1, anon2, isolated};
+    QVector<QUuid> originalUids;
+    QVector<QPointF> originalPos;
+    QVector<QString> originalIdtf;
+    for (SCgNode *node : original)
+    {
+        originalUids.append(node->uid());
+        originalPos.append(node->scenePos());
+        originalIdtf.append(node->idtfValue());
+    }
+
+    scene.createSCgPair(dup1, dup2, QVector<QPointF>());
+    scene.createSCgPair(dup2, anon1, QVector<QPointF>());
+    scene.createSCgPair(anon1, padded, QVector<QPointF>());
+    scene.createSCgPair(anon2, punct, QVector<QPointF>());
+    scene.createSCgPair(dup1, anon2, QVector<QPointF>());
+
+    const QString text = Scs::Converter::generate(&scene);
+    CHECK(text.contains(QStringLiteral("// kbe-node")),
+          "duplicate/special nodes must get stable metadata comments");
+    CHECK(text.contains(QStringLiteral("isolated_node <- sc_node;;")),
+          "isolated default nodes must still be declared in SCS");
+    const Scs::Document document = Scs::Converter::parse(text);
+    CHECK(document.errors.isEmpty(), "generated SCS with metadata must parse");
+    CHECK(document.nodes.size() == original.size(),
+          "all duplicate content nodes must be represented in SCS");
+
+    QString error;
+    CHECK(Scs::Converter::apply(&scene, document, &error),
+          qPrintable(QString("SCS apply with duplicate nodes failed: %1").arg(error)));
+
+    int nodes = 0, pairs = 0;
+    for (QGraphicsItem *item : scene.items())
+    {
+        if (item->type() == SCgNode::Type) ++nodes;
+        else if (item->type() == SCgPair::Type) ++pairs;
+    }
+    CHECK(nodes == original.size(),
+          "editing SCS must not drop or merge duplicate nodes");
+    CHECK(pairs == 5, "editing SCS must preserve every arrow");
+
+    for (int i = 0; i < original.size(); ++i)
+    {
+        SCgObject *restored = findObjectByUid(scene, originalUids.at(i));
+        CHECK(restored != 0, "every existing node must keep its UUID after SCS apply");
+        if (!restored)
+            continue;
+        SCgNode *node = static_cast<SCgNode*>(restored);
+        CHECK(pointsClose(node->scenePos(), originalPos.at(i)),
+              "editing SCS must keep duplicate/special node positions");
+        CHECK(node->idtfValue() == originalIdtf.at(i),
+              "editing SCS must keep the exact original identifier");
+    }
+
+    // Importing the same text into a fresh scene must restore all duplicates.
+    QUndoStack undo2;
+    SCgScene fresh(&undo2);
+    CHECK(Scs::Converter::apply(&fresh, document, &error),
+          qPrintable(QString("SCS import with duplicates failed: %1").arg(error)));
+    int freshNodes = 0, freshPairs = 0;
+    for (QGraphicsItem *item : fresh.items())
+    {
+        if (item->type() == SCgNode::Type) ++freshNodes;
+        else if (item->type() == SCgPair::Type) ++freshPairs;
+    }
+    CHECK(freshNodes == original.size(), "fresh SCS import must keep all duplicate nodes");
+    CHECK(freshPairs == 5, "fresh SCS import must keep all arrows");
+
+    int sameName = 0;
+    int paddedCount = 0;
+    int contentCount = 0;
+    for (QGraphicsItem *item : fresh.items())
+    {
+        if (item->type() != SCgNode::Type)
+            continue;
+        SCgNode *node = static_cast<SCgNode*>(item);
+        if (node->idtfValue() == QStringLiteral("same_name"))
+            ++sameName;
+        if (node->idtfValue() == QStringLiteral("  padded name  "))
+            ++paddedCount;
+        SCgContent::ContInfo info;
+        node->contentInfo(info);
+        if (info.type == SCgContent::String && info.data.toString() == QStringLiteral("hello"))
+            ++contentCount;
+    }
+    CHECK(sameName == 2, "fresh import must keep both duplicate identifiers");
+    CHECK(paddedCount == 1, "fresh import must keep surrounding whitespace in identifiers");
+    CHECK(contentCount == 2, "fresh import must keep content of anonymous nodes");
+}
+
 static void testUndoRedoDoesNotDoubleDelete()
 {
     QUndoStack undo;
@@ -914,6 +1074,8 @@ int main(int argc, char *argv[])
     testScsPreservesBuses();
     testScsLevel4AndContent();
     testGwfRoundTripKeepsUid();
+    testSerializationChainedPairs();
+    testScsPreservesDuplicateAndSpecialNodes();
     testUndoRedoDoesNotDoubleDelete();
 
     if (failures == 0)

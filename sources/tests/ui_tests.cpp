@@ -491,6 +491,165 @@ static void testScsProject()
     graphWindow.close();
 }
 
+static QByteArray duplicateNodesState()
+{
+    QJsonArray objects;
+
+    QJsonObject a;
+    a["uid"] = "11111111-aaaa-4111-8111-111111111111";
+    a["kind"] = "node";
+    a["type_alias"] = "node/const/general";
+    a["idtf"] = "same_name";
+    a["x"] = 120;
+    a["y"] = 90;
+    objects.append(a);
+
+    QJsonObject b;
+    b["uid"] = "22222222-bbbb-4222-8222-222222222222";
+    b["kind"] = "node";
+    b["type_alias"] = "node/const/general";
+    b["idtf"] = "same_name";
+    b["x"] = 430;
+    b["y"] = 140;
+    objects.append(b);
+
+    QJsonObject c;
+    c["uid"] = "33333333-cccc-4333-8333-333333333333";
+    c["kind"] = "node";
+    c["type_alias"] = "node/const/general";
+    c["idtf"] = "  padded name  ";
+    c["x"] = 260;
+    c["y"] = 280;
+    objects.append(c);
+
+    QJsonObject pair;
+    pair["uid"] = "44444444-dddd-4444-8444-444444444444";
+    pair["kind"] = "pair";
+    pair["type_alias"] = "pair/const/pos/perm/orient/accessory";
+    pair["begin"] = a["uid"];
+    pair["end"] = c["uid"];
+    pair["begin_dot"] = 0;
+    pair["end_dot"] = 0;
+    QJsonArray points;
+    points.append(QJsonArray() << 120 << 90);
+    points.append(QJsonArray() << 260 << 280);
+    pair["points"] = points;
+    objects.append(pair);
+
+    QJsonObject root;
+    root["format"] = "kbe-state";
+    root["version"] = 2;
+    root["objects"] = objects;
+    return QJsonDocument(root).toJson(QJsonDocument::Compact);
+}
+
+static void testScsEditPreservesDuplicateLayout()
+{
+    SCgWindow window("scs-duplicates");
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(1100, 720);
+    window.show();
+    CHECK(window.deserializeDocument(duplicateNodesState()),
+          "duplicate-node document must load");
+    QTest::qWait(120);
+
+    QPlainTextEdit *editor = window.findChild<QPlainTextEdit*>("scsEditor");
+    SCgScene *scene = window.findChild<SCgScene*>();
+    CHECK(editor && scene, "SCS panel and scene must exist");
+    if (!editor || !scene)
+        return;
+
+    const QString base = editor->toPlainText();
+    CHECK(base.contains("kbe-node"),
+          "SCS text for duplicate identifiers must carry node metadata");
+    editor->setPlainText(base + QStringLiteral("new_node -> same_name;;\n"));
+    QTest::qWait(700);
+
+    CHECK(countObjects(scene, SCgNode::Type) == 4,
+          "editing SCS must keep duplicate nodes and add the new one");
+    CHECK(countObjects(scene, SCgPair::Type) == 2,
+          "editing SCS must preserve old arrow and add the new one");
+
+    auto nodeByUid = [scene](const QString &uid) -> SCgNode* {
+        for (QGraphicsItem *item : scene->items())
+        {
+            if (item->type() != SCgNode::Type)
+                continue;
+            SCgNode *node = static_cast<SCgNode*>(item);
+            if (node->uid().toString(QUuid::WithoutBraces) == uid)
+                return node;
+        }
+        return 0;
+    };
+
+    SCgNode *a = nodeByUid("11111111-aaaa-4111-8111-111111111111");
+    SCgNode *b = nodeByUid("22222222-bbbb-4222-8222-222222222222");
+    SCgNode *c = nodeByUid("33333333-cccc-4333-8333-333333333333");
+    CHECK(a && b && c, "all existing node UUIDs must survive an SCS edit");
+    if (a && b && c)
+    {
+        CHECK(pointsClose(a->scenePos(), QPointF(120, 90)),
+              "first duplicate node must not jump after an SCS edit");
+        CHECK(pointsClose(b->scenePos(), QPointF(430, 140)),
+              "second duplicate node must not jump after an SCS edit");
+        CHECK(pointsClose(c->scenePos(), QPointF(260, 280)),
+              "padded-identifier node must not jump after an SCS edit");
+        CHECK(a->idtfValue() == "same_name" && b->idtfValue() == "same_name",
+              "both duplicate nodes must keep their identifier");
+        CHECK(c->idtfValue() == QStringLiteral("  padded name  "),
+              "padded identifier must stay exact");
+    }
+    window.close();
+}
+
+static void testRemoteCursorAnimation()
+{
+    SCgWindow window("cursor-animation");
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(900, 650);
+    window.show();
+    QTest::qWait(60);
+
+    SCgView *view = window.findChild<SCgView*>();
+    CHECK(view != 0, "cursor animation test needs a view");
+    if (!view)
+        return;
+
+    CollaborationCursor cursor;
+    cursor.name = "Remote";
+    cursor.color = QColor("#ff3d71");
+    cursor.scenePosition = QPointF(100, 100);
+    cursor.visible = true;
+    window.setCollaborationCursors(QVector<CollaborationCursor>() << cursor);
+
+    auto remotePosition = [view]() -> QPointF {
+        for (const CollaborationCursor &item : view->collaborationCursors())
+            if (item.name == "Remote")
+                return item.scenePosition;
+        return QPointF(-1, -1);
+    };
+
+    CHECK(pointsClose(remotePosition(), QPointF(100, 100), 1.0),
+          "new remote cursor must appear at its initial position");
+
+    cursor.scenePosition = QPointF(500, 300);
+    window.setCollaborationCursors(QVector<CollaborationCursor>() << cursor);
+    CHECK(pointsClose(remotePosition(), QPointF(100, 100), 5.0),
+          "cursor updates must not teleport between points");
+
+    QTest::qWait(60);
+    const QPointF middle = remotePosition();
+    CHECK(!pointsClose(middle, QPointF(100, 100), 10.0) &&
+          !pointsClose(middle, QPointF(500, 300), 10.0),
+          "cursor must be animated smoothly between old and new position");
+
+    QTest::qWait(700);
+    CHECK(pointsClose(remotePosition(), QPointF(500, 300), 0.5),
+          "cursor animation must settle at the latest position");
+
+    window.close();
+}
+
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
@@ -570,9 +729,11 @@ int main(int argc, char *argv[])
     window.close();
 
     testSelectedIdentifierUsesSelectedColor();
+    testRemoteCursorAnimation();
     testScsBlankLineDoesNotReapply();
     testGridAlignmentKeepsCanvasGrid();
     testScsProject();
+    testScsEditPreservesDuplicateLayout();
     testScsOldGwfImport();
     testScsContourProject();
     testScsAnonymousEndpoint();

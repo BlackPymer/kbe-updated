@@ -6,12 +6,17 @@
 #include "scgwindow.h"
 #include "scgview.h"
 #include "scgminimap.h"
+#include "scgscene.h"
+#include "scgnode.h"
+#include "scgpair.h"
 #include "scs/scspanel.h"
 #include "collaboration/collabserver.h"
 #include "collaboration/collabclient.h"
+#include "interfaces/editorinterface.h"
 
 #include <QApplication>
 #include <QMouseEvent>
+#include <QGraphicsSceneMouseEvent>
 #include <QPlainTextEdit>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -20,6 +25,7 @@
 #include <QJsonObject>
 #include <QTimer>
 #include <QUrl>
+#include <QUndoStack>
 
 #include <cstdio>
 
@@ -55,6 +61,340 @@ static void waitFor(int ms)
     QEventLoop loop;
     QTimer::singleShot(ms, &loop, &QEventLoop::quit);
     loop.exec();
+}
+
+static bool pointsNear(const QPointF &a, const QPointF &b, qreal eps = 0.75)
+{
+    return QLineF(a, b).length() <= eps;
+}
+
+struct LiveForwardingObserver : EditorObserverInterface
+{
+    CollabServer *server;
+    CollabClient *client;
+
+    LiveForwardingObserver(CollabServer *s, CollabClient *c)
+        : server(s), client(c)
+    {
+    }
+
+    void updateEvent(EditorInterface *, EditEvents event) override
+    {
+        if (event == ContentSaved)
+            return;
+        if (server)
+            server->notifyLocalChange();
+        if (client)
+            client->notifyLocalChange();
+    }
+};
+
+static void sendViewportMouse(QWidget *viewport, QEvent::Type type, const QPointF &pos,
+                              Qt::MouseButton button, Qt::MouseButtons buttons)
+{
+    QMouseEvent event(type, pos, button, buttons, Qt::NoModifier);
+    QApplication::sendEvent(viewport, &event);
+}
+
+static SCgNode *findNodeByIdtf(SCgScene *scene, const QString &idtf)
+{
+    if (!scene)
+        return 0;
+    for (QGraphicsItem *item : scene->items())
+        if (item->type() == SCgNode::Type)
+        {
+            SCgNode *node = static_cast<SCgNode*>(item);
+            if (node->idtfValue() == idtf)
+                return node;
+        }
+    return 0;
+}
+
+static int countSceneObjects(SCgScene *scene, int type)
+{
+    int count = 0;
+    if (!scene)
+        return 0;
+    for (QGraphicsItem *item : scene->items())
+        if (item->type() == type)
+            ++count;
+    return count;
+}
+
+static void testConcurrentEditsWhileDragging()
+{
+    SCgWindow host("live-drag-host");
+    SCgWindow guest("live-drag-guest");
+    host.setAttribute(Qt::WA_DeleteOnClose, false);
+    guest.setAttribute(Qt::WA_DeleteOnClose, false);
+    host.resize(1000, 700);
+    guest.resize(1000, 700);
+    host.show();
+    guest.show();
+
+    SCgScene *hostScene = host.findChild<SCgScene*>();
+    SCgScene *guestScene = guest.findChild<SCgScene*>();
+    CHECK(hostScene && guestScene, "drag test needs both scenes");
+    if (!hostScene || !guestScene)
+        return;
+
+    SCgNode *hostA = hostScene->createSCgNode(QPointF(130, 140));
+    hostA->setIdtfValue("drag_host_a");
+    SCgNode *hostB = hostScene->createSCgNode(QPointF(430, 140));
+    hostB->setIdtfValue("drag_host_b");
+    host.undoStack()->clear();
+
+    CollabServer server;
+    QString error;
+    CHECK(server.start(0, &error), qPrintable("drag test server: " + error));
+    server.setEditor(&host);
+    server.setLocalName("Host");
+    LiveForwardingObserver hostObserver(&server, 0);
+    host._setObserver(&hostObserver);
+
+    CollabClient client;
+    CHECK(client.join(QUrl(QString("http://127.0.0.1:%1").arg(server.port())),
+                      server.code(), "Guest", &guest, &error),
+          qPrintable("drag test client: " + error));
+    LiveForwardingObserver guestObserver(0, &client);
+    guest._setObserver(&guestObserver);
+
+    waitFor(1000);
+    SCgView *guestView = guest.findChild<SCgView*>();
+    SCgNode *guestB = findNodeByIdtf(guestScene, "drag_host_b");
+    CHECK(guestView && guestB, "guest must have the graph view and node");
+    if (!guestView || !guestB)
+        return;
+
+    // Simulate the user holding the mouse button on the canvas.
+    const QPointF downPos = guestB->scenePos();
+    QGraphicsSceneMouseEvent press(QEvent::GraphicsSceneMousePress);
+    press.setScenePos(downPos);
+    press.setButton(Qt::LeftButton);
+    press.setButtons(Qt::LeftButton);
+    press.setButtonDownScenePos(Qt::LeftButton, downPos);
+    press.setLastScenePos(downPos);
+    press.setWidget(guestView->viewport());
+    press.setAccepted(false);
+    QApplication::sendEvent(guestScene, &press);
+    CHECK(!guest.canAcceptRemoteState(),
+          "remote snapshots must be deferred while the mouse is held");
+
+    // Host edits another node while the guest is still interacting.
+    hostScene->changeObjectPositionCommand(hostA, QPointF(333, 222));
+    waitFor(1000);
+    CHECK(guestB->scene() == guestScene,
+          "the interacting node must not be destroyed by a deferred remote update");
+
+    // Local edit (the drag itself) while the remote state is still pending.
+    guestScene->changeObjectPositionCommand(guestB, QPointF(520, 210));
+    waitFor(800);
+    CHECK(guestB->scene() == guestScene,
+          "local edit and pending remote state must coexist safely");
+
+    QGraphicsSceneMouseEvent release(QEvent::GraphicsSceneMouseRelease);
+    release.setScenePos(QPointF(520, 210));
+    release.setLastScenePos(QPointF(520, 210));
+    release.setButton(Qt::LeftButton);
+    release.setButtons(Qt::NoButton);
+    release.setButtonDownScenePos(Qt::LeftButton, downPos);
+    release.setWidget(guestView->viewport());
+    release.setAccepted(false);
+    QApplication::sendEvent(guestScene, &release);
+    waitFor(1800);
+
+    SCgNode *hostA2 = findNodeByIdtf(hostScene, "drag_host_a");
+    SCgNode *guestA2 = findNodeByIdtf(guestScene, "drag_host_a");
+    SCgNode *hostB2 = findNodeByIdtf(hostScene, "drag_host_b");
+    SCgNode *guestB2 = findNodeByIdtf(guestScene, "drag_host_b");
+    CHECK(hostA2 && guestA2 && hostB2 && guestB2,
+          "both nodes must survive a concurrent edit");
+    if (hostA2 && guestA2 && hostB2 && guestB2)
+    {
+        CHECK(pointsNear(guestA2->scenePos(), QPointF(333, 222)),
+              "the host edit must reach the guest after the interaction ends");
+        CHECK(pointsNear(guestB2->scenePos(), QPointF(520, 210)),
+              "the guest edit must be preserved");
+        CHECK(pointsNear(hostB2->scenePos(), guestB2->scenePos()),
+              "the guest edit must merge back to the host");
+    }
+    CHECK(host.serializeDocument() == guest.serializeDocument(),
+          "both participants must converge after concurrent edits");
+
+    guest._setObserver(0);
+    host._setObserver(0);
+    client.leave();
+    server.stop();
+}
+
+static void testHostDrawingKeepsGuestEdit()
+{
+    SCgWindow host("live-draw-host");
+    SCgWindow guest("live-draw-guest");
+    host.setAttribute(Qt::WA_DeleteOnClose, false);
+    guest.setAttribute(Qt::WA_DeleteOnClose, false);
+    host.resize(1000, 700);
+    guest.resize(1000, 700);
+    host.show();
+    guest.show();
+
+    SCgScene *hostScene = host.findChild<SCgScene*>();
+    SCgScene *guestScene = guest.findChild<SCgScene*>();
+    CHECK(hostScene && guestScene, "draw test needs both scenes");
+    if (!hostScene || !guestScene)
+        return;
+
+    SCgNode *hostA = hostScene->createSCgNode(QPointF(100, 150));
+    hostA->setIdtfValue("draw_a");
+    SCgNode *hostB = hostScene->createSCgNode(QPointF(400, 150));
+    hostB->setIdtfValue("draw_b");
+    host.undoStack()->clear();
+
+    CollabServer server;
+    QString error;
+    CHECK(server.start(0, &error), qPrintable("draw test server: " + error));
+    server.setEditor(&host);
+    server.setLocalName("Host");
+    LiveForwardingObserver hostObserver(&server, 0);
+    host._setObserver(&hostObserver);
+
+    CollabClient client;
+    CHECK(client.join(QUrl(QString("http://127.0.0.1:%1").arg(server.port())),
+                      server.code(), "Guest", &guest, &error),
+          qPrintable("draw test client: " + error));
+    LiveForwardingObserver guestObserver(0, &client);
+    guest._setObserver(&guestObserver);
+    waitFor(1000);
+
+    SCgView *hostView = host.findChild<SCgView*>();
+    CHECK(hostView != 0, "host view must exist");
+    if (!hostView)
+        return;
+
+    hostScene->setEditMode(SCgScene::Mode_Pair);
+    const QPoint pa = hostView->mapFromScene(hostA->scenePos());
+    const QPoint pb = hostView->mapFromScene(hostB->scenePos());
+    sendViewportMouse(hostView->viewport(), QEvent::MouseButtonPress, pa,
+                      Qt::LeftButton, Qt::LeftButton);
+    sendViewportMouse(hostView->viewport(), QEvent::MouseButtonRelease, pa,
+                      Qt::LeftButton, Qt::NoButton);
+    sendViewportMouse(hostView->viewport(), QEvent::MouseMove, pb,
+                      Qt::NoButton, Qt::NoButton);
+    CHECK(!host.canAcceptRemoteState(),
+          "host remote apply must be deferred while drawing an arrow");
+
+    SCgNode *guestB = findNodeByIdtf(guestScene, "draw_b");
+    CHECK(guestB != 0, "guest must have node B");
+    if (!guestB)
+        return;
+    guestScene->changeObjectPositionCommand(guestB, QPointF(450, 180));
+    waitFor(900);
+
+    // Finish the host's two-click arrow gesture.
+    sendViewportMouse(hostView->viewport(), QEvent::MouseButtonPress, pb,
+                      Qt::LeftButton, Qt::LeftButton);
+    sendViewportMouse(hostView->viewport(), QEvent::MouseButtonRelease, pb,
+                      Qt::LeftButton, Qt::NoButton);
+    waitFor(1800);
+
+    CHECK(countSceneObjects(hostScene, SCgPair::Type) == 1,
+          "the host arrow gesture must create one arrow");
+    CHECK(countSceneObjects(guestScene, SCgPair::Type) == 1,
+          "the new arrow must reach the guest");
+    SCgNode *hostB2 = findNodeByIdtf(hostScene, "draw_b");
+    SCgNode *guestB2 = findNodeByIdtf(guestScene, "draw_b");
+    CHECK(hostB2 && guestB2, "node B must survive the drawing merge");
+    if (hostB2 && guestB2)
+    {
+        CHECK(pointsNear(hostB2->scenePos(), QPointF(450, 180)),
+              "guest edit made while host was drawing must not be lost");
+        CHECK(pointsNear(hostB2->scenePos(), guestB2->scenePos()),
+              "both participants must agree on the guest's node position");
+    }
+    CHECK(host.serializeDocument() == guest.serializeDocument(),
+          "host and guest must converge after drawing plus remote edit");
+
+    guest._setObserver(0);
+    host._setObserver(0);
+    client.leave();
+    server.stop();
+}
+
+static void testScsEditKeepsDuplicateNodesOnline()
+{
+    SCgWindow host("live-scs-host");
+    SCgWindow guest("live-scs-guest");
+    host.setAttribute(Qt::WA_DeleteOnClose, false);
+    guest.setAttribute(Qt::WA_DeleteOnClose, false);
+    host.resize(1100, 720);
+    guest.resize(1100, 720);
+    host.show();
+    guest.show();
+
+    SCgScene *hostScene = host.findChild<SCgScene*>();
+    SCgScene *guestScene = guest.findChild<SCgScene*>();
+    CHECK(hostScene && guestScene, "SCS online test needs both scenes");
+    if (!hostScene || !guestScene)
+        return;
+
+    SCgNode *hostA = hostScene->createSCgNode(QPointF(120, 90));
+    hostA->setIdtfValue("room");
+    SCgNode *hostB = hostScene->createSCgNode(QPointF(430, 140));
+    hostB->setIdtfValue("room");
+    hostScene->createSCgPair(hostA, hostB, QVector<QPointF>());
+    host.undoStack()->clear();
+
+    CollabServer server;
+    QString error;
+    CHECK(server.start(0, &error), qPrintable("SCS test server: " + error));
+    server.setEditor(&host);
+    server.setLocalName("Host");
+    LiveForwardingObserver hostObserver(&server, 0);
+    host._setObserver(&hostObserver);
+
+    CollabClient client;
+    CHECK(client.join(QUrl(QString("http://127.0.0.1:%1").arg(server.port())),
+                      server.code(), "Guest", &guest, &error),
+          qPrintable("SCS test client: " + error));
+    LiveForwardingObserver guestObserver(0, &client);
+    guest._setObserver(&guestObserver);
+    waitFor(1000);
+
+    QPlainTextEdit *guestScs = guest.findChild<QPlainTextEdit*>("scsEditor");
+    CHECK(guestScs != 0, "guest SCS editor must exist");
+    if (!guestScs)
+        return;
+    const QString base = guestScs->toPlainText();
+    guestScs->setPlainText(base + QStringLiteral("extra_room -> room;;\n"));
+    waitFor(2000);
+
+    SCgNode *hostA2 = findNodeByIdtf(hostScene, "room");
+    SCgNode *guestA2 = findNodeByIdtf(guestScene, "room");
+    CHECK(hostA2 && guestA2, "duplicate nodes must survive an online SCS edit");
+    CHECK(countSceneObjects(hostScene, SCgNode::Type) == 3,
+          "host must keep both duplicate nodes and add the new one");
+    CHECK(countSceneObjects(guestScene, SCgNode::Type) == 3,
+          "guest must keep both duplicate nodes and add the new one");
+
+    bool hostPositionsOk = false;
+    bool guestPositionsOk = false;
+    for (QGraphicsItem *item : hostScene->items())
+        if (item->type() == SCgNode::Type &&
+            pointsNear(static_cast<SCgNode*>(item)->scenePos(), QPointF(120, 90)))
+            hostPositionsOk = true;
+    for (QGraphicsItem *item : guestScene->items())
+        if (item->type() == SCgNode::Type &&
+            pointsNear(static_cast<SCgNode*>(item)->scenePos(), QPointF(430, 140)))
+            guestPositionsOk = true;
+    CHECK(hostPositionsOk, "host duplicate node must stay at its position");
+    CHECK(guestPositionsOk, "guest duplicate node must stay at its position");
+    CHECK(host.serializeDocument() == guest.serializeDocument(),
+          "host and guest must converge after an online SCS edit");
+
+    guest._setObserver(0);
+    host._setObserver(0);
+    client.leave();
+    server.stop();
 }
 
 int main(int argc, char *argv[])
@@ -255,6 +595,10 @@ int main(int argc, char *argv[])
     secondClient.leave();
     client.leave();
     server.stop();
+
+    testConcurrentEditsWhileDragging();
+    testHostDrawingKeepsGuestEdit();
+    testScsEditKeepsDuplicateNodesOnline();
 
     if (failures == 0)
     {
