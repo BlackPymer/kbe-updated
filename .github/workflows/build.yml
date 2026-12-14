@@ -399,7 +399,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Qt 5 and Ninja
+      - name: Install Qt 5 and Ninja (arm64)
+        if: matrix.arch == 'arm64'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_ANALYTICS: "1"
@@ -411,6 +412,20 @@ jobs:
           brew install --force-bottle qt@5 ninja
           echo "QTDIR=$(brew --prefix qt@5)" >> "$GITHUB_ENV"
           echo "$(brew --prefix qt@5)/bin" >> "$GITHUB_PATH"
+
+      - name: Install Qt 5 and Ninja (x86_64)
+        if: matrix.arch == 'x86_64'
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --user aqtinstall
+          python3 -m aqt install-qt mac desktop 5.15.2 clang_64 \
+              --outputdir "$HOME/Qt"
+          echo "QTDIR=$HOME/Qt/5.15.2/clang_64" >> "$GITHUB_ENV"
+          echo "$HOME/Qt/5.15.2/clang_64/bin" >> "$GITHUB_PATH"
+          if ! command -v ninja >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 \
+                brew install --force-bottle ninja
+          fi
 
       - name: Configure
         run: |
