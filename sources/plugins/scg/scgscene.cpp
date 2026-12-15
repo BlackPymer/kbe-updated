@@ -1506,3 +1506,33 @@ QGraphicsItem* SCgScene::itemAt(const QPointF & point) const
         return 0;
     return QGraphicsScene::itemAt(point, views().first()->transform());
 }
+
+SCgContour* SCgScene::contourAt(const QPointF &scenePos, QGraphicsItem *exclude) const
+{
+    SCgContour *best = 0;
+    qreal bestArea = 0;
+    for (QGraphicsItem *item : items())
+    {
+        if (!item || item->type() != SCgContour::Type)
+            continue;
+        SCgContour *contour = static_cast<SCgContour*>(item);
+        if (contour->isDead() || contour == exclude)
+            continue;
+        if (exclude && exclude->isAncestorOf(contour))
+            continue;
+        const QVector<QPointF> points = contour->scenePoints();
+        if (points.size() < 3)
+            continue;
+        const QPolygonF polygon(points);
+        if (!polygon.containsPoint(scenePos, Qt::OddEvenFill))
+            continue;
+        const QRectF bounds = polygon.boundingRect();
+        const qreal area = qAbs(bounds.width() * bounds.height());
+        if (!best || area < bestArea)
+        {
+            best = contour;
+            bestArea = area;
+        }
+    }
+    return best;
+}

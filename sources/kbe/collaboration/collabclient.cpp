@@ -138,7 +138,7 @@ CollabClient::~CollabClient()
 }
 
 bool CollabClient::join(const QUrl &serverUrl, const QString &code, const QString &name,
-                        EditorInterface *editor, QString *error)
+                        EditorInterface *editor, QString *error, const QString &password)
 {
     leave();
 
@@ -176,6 +176,7 @@ bool CollabClient::join(const QUrl &serverUrl, const QString &code, const QStrin
 
     mCode = code.trimmed().toUpper();
     mName = name.trimmed();
+    mPassword = password;
     if (mName.isEmpty())
         mName = tr("Guest");
     mEditor = editor;
@@ -231,6 +232,7 @@ void CollabClient::leave()
 
     const bool hadCursors = !mCursors.isEmpty();
     mEditor = 0;
+    mPassword.clear();
     mRevision = -1;
     mLastSent.clear();
     mLastCursorBody.clear();
@@ -312,6 +314,8 @@ QUrl CollabClient::endpoint(const QString &path) const
     QUrlQuery query;
     query.addQueryItem("code", mCode);
     query.addQueryItem("name", mName);
+    if (!mPassword.isEmpty())
+        query.addQueryItem("password", mPassword);
     if (path == QStringLiteral("/state"))
         query.addQueryItem("since", QString::number(mRevision));
     url.setQuery(query);
@@ -408,6 +412,11 @@ void CollabClient::onCursorFinished()
 
     const int status = reply->attribute(
                 QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status == 401)
+    {
+        failAuthentication(reply->readAll());
+        return;
+    }
     if (reply->error() != QNetworkReply::NoError &&
         reply->error() != QNetworkReply::OperationCanceledError &&
         (status == 403 || status == 404 || status == 405))
@@ -435,6 +444,25 @@ void CollabClient::onCursorFinished()
     reply->deleteLater();
 }
 
+static QString authErrorMessage(const QByteArray &body)
+{
+    const QJsonObject root = QJsonDocument::fromJson(body).object();
+    const QString error = root.value("error").toString();
+    if (error == QLatin1String("password required"))
+        return CollabClient::tr("This room requires a password.");
+    if (error == QLatin1String("invalid code"))
+        return CollabClient::tr("Invalid room code.");
+    return CollabClient::tr("Wrong room password.");
+}
+
+void CollabClient::failAuthentication(const QByteArray &body)
+{
+    const QString message = authErrorMessage(body);
+    leave();
+    emit authFailed(message);
+    emit errorOccurred(message);
+}
+
 void CollabClient::onPollFinished()
 {
     QNetworkReply *reply = mPollReply;
@@ -443,6 +471,14 @@ void CollabClient::onPollFinished()
         return;
 
     reply->deleteLater();
+
+    const int httpStatus = reply->attribute(
+                QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (httpStatus == 401 || httpStatus == 403)
+    {
+        failAuthentication(reply->readAll());
+        return;
+    }
 
     if (reply->error() != QNetworkReply::NoError)
     {
@@ -514,6 +550,14 @@ void CollabClient::onUploadFinished()
         return;
 
     reply->deleteLater();
+
+    const int httpStatus = reply->attribute(
+                QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (httpStatus == 401 || httpStatus == 403)
+    {
+        failAuthentication(reply->readAll());
+        return;
+    }
 
     if (reply->error() != QNetworkReply::NoError)
     {

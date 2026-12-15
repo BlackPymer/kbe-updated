@@ -437,6 +437,36 @@ static void testScsArrowCoordinateHighlight()
           "leaving arrow coordinates must clear the canvas highlight");
 }
 
+static void testContourNodeCanBeSelected()
+{
+    SCgWindow window("contour-click");
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(1100, 720);
+    window.show();
+    SCgScene *scene = window.findChild<SCgScene*>();
+    SCgView *view = window.findChild<SCgView*>();
+    CHECK(scene && view, "contour click test needs scene and view");
+    if (!scene || !view)
+        return;
+
+    QVector<QPointF> points;
+    points << QPointF(20, 20) << QPointF(420, 20)
+           << QPointF(420, 320) << QPointF(20, 320);
+    SCgContour *contour = scene->createSCgContour(points);
+    SCgNode *node = scene->createSCgNode(QPointF(220, 170));
+    node->setIdtfValue("inside_click");
+    view->centerOn(QPointF(220, 170));
+    QTest::qWait(120);
+
+    CHECK(scene->itemAt(node->scenePos()) == node,
+          "node inside a contour must be the hit target");
+    const QPoint pos = view->mapFromScene(node->scenePos());
+    QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, pos);
+    QTest::qWait(100);
+    CHECK(node->isSelected() && !contour->isSelected(),
+          "clicking a node inside a contour must select the node, not the contour");
+}
+
 static void testSelectedIdentifierUsesSelectedColor()
 {
     const QPalette oldPalette = QApplication::palette();
@@ -889,6 +919,7 @@ int main(int argc, char *argv[])
     testSelectedIdentifierUsesSelectedColor();
     testScsCoordinateHighlight();
     testScsArrowCoordinateHighlight();
+    testContourNodeCanBeSelected();
     testRemoteCursorAnimation();
     testScsBlankLineDoesNotReapply();
     testGridAlignmentKeepsCanvasGrid();

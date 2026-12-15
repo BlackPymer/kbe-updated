@@ -319,3 +319,14 @@ portable fallback.
 
 The current implementation is intentionally small and dependency-free so it
 can be audited, embedded and replaced piece by piece.
+
+
+## Room password
+
+The host can set an optional password in the **Host a session** tab for both
+KBE Cloud and local/Tailscale hosting.  Locked cloud rooms are marked in the
+room list; guests enter the password in the cloud or local join form.  The
+cloud relay stores only a SHA-256 hash of the password and returns
+`401 password required` / `401 invalid password` for rejected requests; the
+local embedded server does the same.  Invite links can also carry
+`&password=...` for scripted joins.

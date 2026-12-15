@@ -504,6 +504,53 @@ static void testSimultaneousArrowAndScsEdits()
     server.stop();
 }
 
+static void testLocalRoomPassword()
+{
+    SCgWindow hostWindow("password-host");
+    SCgWindow guestWindow("password-guest");
+    hostWindow.setAttribute(Qt::WA_DeleteOnClose, false);
+    guestWindow.setAttribute(Qt::WA_DeleteOnClose, false);
+    CHECK(hostWindow.deserializeDocument(stateWithIdtf("Password room")),
+          "password host document must load");
+    hostWindow.undoStack()->clear();
+
+    CollabServer server;
+    QString error;
+    CHECK(server.start(0, &error), qPrintable("password server: " + error));
+    server.setEditor(&hostWindow);
+    server.setLocalName("Host");
+    server.setPassword(QStringLiteral("s3cret"));
+
+    CollabClient client;
+    bool authFailed = false;
+    QString authMessage;
+    QObject::connect(&client, &CollabClient::authFailed,
+                     [&](const QString &message) {
+        authFailed = true;
+        authMessage = message;
+    });
+    const QUrl url(QString("http://127.0.0.1:%1").arg(server.port()));
+    CHECK(client.join(url, server.code(), "Guest", &guestWindow, &error,
+                      QStringLiteral("wrong")),
+          qPrintable("wrong-password join must start: " + error));
+    waitFor(900);
+    CHECK(authFailed, "wrong room password must emit authFailed");
+    CHECK(!authMessage.isEmpty(), "wrong room password must produce a message");
+    CHECK(!client.isConnected(), "wrong room password must not connect");
+
+    authFailed = false;
+    CHECK(client.join(url, server.code(), "Guest", &guestWindow, &error,
+                      QStringLiteral("s3cret")),
+          qPrintable("correct-password join must start: " + error));
+    waitFor(1200);
+    CHECK(!authFailed, "correct room password must not fail authentication");
+    CHECK(client.isConnected(), "correct room password must connect");
+    CHECK(guestWindow.serializeDocument().contains("Password room"),
+          "correct room password must receive the host document");
+    client.leave();
+    server.stop();
+}
+
 static void testCloudRelayIfRequested()
 {
     const QString base = qEnvironmentVariable("KBE_CLOUD_TEST_URL").trimmed();
@@ -782,6 +829,7 @@ int main(int argc, char *argv[])
     testHostDrawingKeepsGuestEdit();
     testScsEditKeepsDuplicateNodesOnline();
     testSimultaneousArrowAndScsEdits();
+    testLocalRoomPassword();
 
     if (failures == 0)
     {

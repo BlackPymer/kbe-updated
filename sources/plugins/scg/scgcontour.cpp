@@ -25,9 +25,11 @@ SCgContour::SCgContour() :
     setFlag(QGraphicsItem::ItemIsMovable, true);
     //setFlag(QGraphicsItem::ItemClipsChildrenToShape, true);
     setToolTip(QObject::tr("sc.g-contour"));
-    // Hollow outlines draw over the graph without covering it, matching the
-    // original KBE stacking order.
-    mDefaultZValue = 7;
+    // Contours are background grouping frames: keep them below buses,
+    // arrows and nodes so child objects never sink under/are blocked by the
+    // contour outline.  While a contour is selected its point handles
+    // temporarily raise it above the graph for editing.
+    mDefaultZValue = -1;
     setZValue(mDefaultZValue);
 }
 
@@ -38,7 +40,10 @@ SCgContour::~SCgContour()
 
 QPainterPath SCgContour::shape() const
 {
-    return mShape;
+    // Only the outline is interactive.  Returning the filled interior path
+    // here made every click inside a contour hit the contour instead of the
+    // nodes, arrows and buses placed inside it.
+    return mLineShape;
 }
 
 QRectF SCgContour::boundingRect() const

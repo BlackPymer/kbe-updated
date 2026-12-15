@@ -4,6 +4,13 @@
 
 ### Added
 
+* Optional password protection for live rooms: the host can set a password in
+  **Host a session**; cloud room list marks locked rooms, cloud/local join
+  dialogs ask for it, the server validates it (hashed) and rejects wrong
+  passwords with a clear auth error.
+* Contours no longer intercept clicks inside their area: only the outline and
+  point handles are interactive, and contours are drawn below buses, arrows
+  and nodes so objects inside stay selectable and visible.
 * Every generated SCS sentence now carries only an inline `// kbe-coords ...`
   comment with its vertex coordinates; coordinates are read back on import,
   so ordinary SCS edits (including edit-and-revert) keep the exact layout.

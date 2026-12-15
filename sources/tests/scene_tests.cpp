@@ -599,6 +599,35 @@ static void testScsPreservesLegacyMembershipPairOnBus()
     }
 }
 
+static void testContourInteractionLayering()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+    QVector<QPointF> points;
+    points << QPointF(0, 0) << QPointF(400, 0)
+           << QPointF(400, 300) << QPointF(0, 300);
+    SCgContour *contour = scene.createSCgContour(points);
+    SCgNode *inside = scene.createSCgNode(QPointF(200, 150));
+    inside->setIdtfValue("inside_node");
+    SCgPair *pair = scene.createSCgPair(inside, inside, QVector<QPointF>());
+    Q_UNUSED(pair);
+
+    CHECK(inside->zValue() > contour->zValue(),
+          "nodes inside contours must be drawn above the contour");
+    const QList<QGraphicsItem*> centerItems =
+            scene.items(QPointF(200, 150), Qt::IntersectsItemShape, Qt::DescendingOrder);
+    CHECK(!centerItems.contains(contour),
+          "clicking inside a contour must pass through to the objects inside it");
+    CHECK(scene.contourAt(QPointF(200, 150)) == contour,
+          "contourAt must still find the innermost contour at an interior point");
+    CHECK(scene.contourAt(QPointF(600, 600)) == 0,
+          "contourAt must return null outside all contours");
+
+    const QList<QGraphicsItem*> borderItems =
+            scene.items(QPointF(200, 0), Qt::IntersectsItemShape, Qt::DescendingOrder);
+    CHECK(borderItems.contains(contour),
+          "contour border must remain interactive for selecting/resizing");
+}
 static void testScsArrowGeometryComments()
 {
     QUndoStack undo;
@@ -1394,6 +1423,7 @@ int main(int argc, char *argv[])
     testNestedContourGeometryRepairsParenting();
     testScsTripleCoordinateComments();
     testScsArrowGeometryComments();
+    testContourInteractionLayering();
     testScsPreservesLegacyMembershipPairOnBus();
     testScsReadableContoursAndCoordinateEditRevert();
     testScsEdgeKindsAndSuffixes();

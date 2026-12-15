@@ -58,12 +58,17 @@ void SCgSelectMode::mouseDoubleClick(QGraphicsSceneMouseEvent *event)
             }
         }
 
-        // check if there are no any items under mouse and create scg-node
+        // check if there are no any items under mouse and create scg-node;
+        // clicking empty space inside a contour places the node in that
+        // contour even though the contour's filled interior is transparent
+        // for hit testing.
         if (item == 0 || item->type() == SCgContour::Type)
         {
             SCgContour *contour = 0;
             if (item != 0 && item->type() == SCgContour::Type)
                 contour = static_cast<SCgContour*>(item);
+            else
+                contour = mScene->contourAt(mousePos);
             mScene->createNodeCommand(mousePos, contour);
             event->accept();
         }
@@ -274,24 +279,12 @@ SCgContour* SCgSelectMode::findNearestParentContour(QGraphicsItem *item)
 {
     if (!item)
         return 0;
-
-    // get list of items, which have the same position
-    QList<QGraphicsItem*> itemList = mScene->items(item->scenePos(), Qt::ContainsItemShape, Qt::AscendingOrder);
-    // if item is a SCgNode we will move it to the end of the list
-    if (item->type() == SCgNode::Type)
+    QPointF point = item->scenePos();
+    if (item->type() == SCgContour::Type)
     {
-        itemList.removeOne(item);
-        itemList.push_back(item);
+        const QVector<QPointF> points = static_cast<SCgContour*>(item)->scenePoints();
+        if (points.size() >= 3)
+            point = QPolygonF(points).boundingRect().center();
     }
-    int index = itemList.indexOf(item);
-    SCgContour *newParent = 0;
-    // find nearest SCgContour according to stack order
-    do
-    {
-        if (index <= 0) break;
-        QGraphicsItem *tmpItem = itemList.at(--index);
-        if (!item->childItems().contains(tmpItem) && tmpItem->type() == SCgContour::Type)
-            newParent = dynamic_cast<SCgContour*>(tmpItem);
-    } while(!newParent && index != 0);
-    return newParent;
+    return mScene->contourAt(point, item);
 }

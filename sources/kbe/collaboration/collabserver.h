@@ -55,6 +55,8 @@ public:
     quint16 port() const;
     QString code() const;
     void setCode(const QString &code);
+    QString password() const;
+    void setPassword(const QString &password);
 
     QStringList localUrls() const;
     QString joinUrl() const;
@@ -138,6 +140,7 @@ private:
 
     QString mLocalName;
     QString mCode;
+    QString mPassword;
     QString mPartyName;
     QByteArray mState;
     QByteArray mHostBaseline;

@@ -28,7 +28,8 @@ public:
     ~CollabClient();
 
     bool join(const QUrl &serverUrl, const QString &code, const QString &name,
-              EditorInterface *editor, QString *error = 0);
+              EditorInterface *editor, QString *error = 0,
+              const QString &password = QString());
     void leave();
     bool isConnected() const;
     bool isJoined() const;
@@ -52,6 +53,7 @@ signals:
     void participantsChanged(const QStringList &participants);
     void cursorsChanged(const QVector<CollaborationCursor> &cursors);
     void errorOccurred(const QString &message);
+    void authFailed(const QString &message);
 
 private slots:
     void poll();
@@ -66,6 +68,7 @@ private:
     bool applyServerState(const QByteArray &state);
     void fetchInfo();
     void tryApplyDeferredState();
+    void failAuthentication(const QByteArray &body);
 
     QNetworkAccessManager *mNetwork;
     QTimer *mPollTimer;
@@ -79,6 +82,7 @@ private:
     QUrl mBaseUrl;
     QString mCode;
     QString mName;
+    QString mPassword;
     QStringList mParticipants;
     QVector<CollaborationCursor> mCursors;
     QByteArray mLastSent;

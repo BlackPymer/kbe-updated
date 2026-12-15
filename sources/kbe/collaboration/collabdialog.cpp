@@ -63,10 +63,12 @@ CollabDialog::CollabDialog(CollabServer *server, CollabClient *client,
     , mCodeEdit(0)
     , mLinkEdit(0)
     , mAddressEdit(0)
+    , mHostPassword(0)
     , mParticipants(0)
     , mHostButton(0)
     , mCopyButton(0)
     , mDisplayName(0)
+    , mCloudPassword(0)
     , mHostMode(0)
     , mHostModeHint(0)
     , mCloudRoomsList(0)
@@ -81,6 +83,7 @@ CollabDialog::CollabDialog(CollabServer *server, CollabClient *client,
     , mCloudJoinedAsGuest(false)
     , mJoinAddress(0)
     , mJoinCode(0)
+    , mJoinPassword(0)
     , mJoinButton(0)
     , mJoinStatus(0)
     , mDiscoveryList(0)
@@ -161,6 +164,15 @@ CollabDialog::CollabDialog(CollabServer *server, CollabClient *client,
         mJoinStatus->setStyleSheet("color:#ef4444;");
         if (mCloudJoinedAsGuest)
             setCloudStatus(message, true);
+    });
+    connect(mClient, &CollabClient::authFailed, this, [this](const QString &) {
+        mJoinButton->setText(tr("Join"));
+        if (mCloudJoinedAsGuest)
+        {
+            mCloudJoinedAsGuest = false;
+            mCloudRoomCode.clear();
+            mCloudJoinButton->setText(tr("Join selected room"));
+        }
     });
     connect(mClient, &CollabClient::connected, this, [this]() {
         mJoinStatus->setText(tr("Connected. Changes are synced automatically."));
@@ -280,6 +292,12 @@ QWidget *CollabDialog::createHostTab()
                                 "(LAN IP, Tailscale 100.x address, or public IP)."));
     form->addRow(tr("Address"), mAddressEdit);
 
+    mHostPassword = new QLineEdit(sessionBox);
+    mHostPassword->setEchoMode(QLineEdit::Password);
+    mHostPassword->setPlaceholderText(tr("Optional room password"));
+    mHostPassword->setToolTip(tr("Guests must enter this password to join the room."));
+    form->addRow(tr("Password"), mHostPassword);
+
     QHBoxLayout *linkRow = new QHBoxLayout;
     mLinkEdit = new QLineEdit(sessionBox);
     mLinkEdit->setReadOnly(true);
@@ -368,6 +386,11 @@ QWidget *CollabDialog::createCloudTab()
     mCloudRoomsList->setMinimumHeight(180);
     layout->addWidget(mCloudRoomsList, 1);
 
+    mCloudPassword = new QLineEdit(page);
+    mCloudPassword->setEchoMode(QLineEdit::Password);
+    mCloudPassword->setPlaceholderText(tr("Password (if the room is locked)"));
+    layout->addWidget(mCloudPassword);
+
     mCloudJoinButton = new QPushButton(tr("Join selected room"), page);
     mCloudJoinButton->setObjectName("primaryButton");
     mCloudJoinButton->setMinimumHeight(34);
@@ -423,6 +446,11 @@ QWidget *CollabDialog::createJoinTab()
     mJoinCode->setPlaceholderText("ABC123");
     form->addRow(tr("Party code"), mJoinCode);
 
+    mJoinPassword = new QLineEdit(joinBox);
+    mJoinPassword->setEchoMode(QLineEdit::Password);
+    mJoinPassword->setPlaceholderText(tr("Optional room password"));
+    form->addRow(tr("Password"), mJoinPassword);
+
     mJoinButton = new QPushButton(tr("Join"), joinBox);
     mJoinButton->setObjectName("primaryButton");
     mJoinButton->setMinimumHeight(34);
@@ -452,6 +480,12 @@ void CollabDialog::prepareJoin(const QUrl &serverUrl, const QString &code, bool 
         mJoinAddress->setText(serverUrl.toString());
     if (mJoinCode)
         mJoinCode->setText(code);
+    if (mJoinPassword)
+    {
+        const QUrlQuery query(serverUrl);
+        if (query.hasQueryItem("password"))
+            mJoinPassword->setText(query.queryItemValue("password"));
+    }
     if (mDisplayName && mDisplayName->text().trimmed().isEmpty())
     {
         QSettings settings;
@@ -582,6 +616,7 @@ void CollabDialog::startHosting()
         sessionName = sessionName.isEmpty() ? documentName
                                             : tr("%1 · %2").arg(sessionName, documentName);
 
+    const QString password = mHostPassword ? mHostPassword->text() : QString();
     const bool cloudMode = mHostMode
             && mHostMode->currentData().toString() == QLatin1String("cloud");
     if (cloudMode)
@@ -590,11 +625,12 @@ void CollabDialog::startHosting()
         if (!sessionName.isEmpty())
             mServer->setPartyName(sessionName);
         createCloudRoom(hostName, sessionName.isEmpty()
-                        ? tr("KBE Live session") : sessionName);
+                        ? tr("KBE Live session") : sessionName, password);
         return;
     }
 
     mServer->setLocalName(hostName);
+    mServer->setPassword(password);
     if (!sessionName.isEmpty())
         mServer->setPartyName(sessionName);
 
@@ -615,7 +651,8 @@ void CollabDialog::startHosting()
     emit sessionChanged();
 }
 
-void CollabDialog::createCloudRoom(const QString &hostName, const QString &title)
+void CollabDialog::createCloudRoom(const QString &hostName, const QString &title,
+                                   const QString &password)
 {
     setStatus(tr("Creating cloud room…"), false);
     mHostButton->setEnabled(false);
@@ -625,9 +662,11 @@ void CollabDialog::createCloudRoom(const QString &hostName, const QString &title
     QJsonObject body;
     body["title"] = title;
     body["host"] = hostName;
+    if (!password.isEmpty())
+        body["password"] = password;
     QNetworkReply *reply = mCloudNetwork->post(
                 request, QJsonDocument(body).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, hostName]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, hostName, password]() {
         reply->deleteLater();
         mHostButton->setEnabled(true);
         if (reply->error() != QNetworkReply::NoError)
@@ -653,7 +692,7 @@ void CollabDialog::createCloudRoom(const QString &hostName, const QString &title
         mCloudRoomCode = code;
         mCloudRoomName = mServer->partyName();
         QString error;
-        if (!mClient->join(QUrl(cloudRelayUrl()), code, hostName, mEditor, &error))
+        if (!mClient->join(QUrl(cloudRelayUrl()), code, hostName, mEditor, &error, password))
         {
             mCloudHosted = false;
             mCloudRoomCode.clear();
@@ -766,7 +805,8 @@ void CollabDialog::joinSession()
 
     mCloudJoinedAsGuest = false;
     QString error;
-    if (!mClient->join(url, code, name, mEditor, &error))
+    const QString password = mJoinPassword ? mJoinPassword->text() : QString();
+    if (!mClient->join(url, code, name, mEditor, &error, password))
     {
         mJoinStatus->setStyleSheet("color:#ef4444;");
         mJoinStatus->setText(error);
@@ -1050,10 +1090,14 @@ void CollabDialog::refreshCloudRooms()
             QString label = title;
             if (!host.isEmpty())
                 label += QStringLiteral("  —  ") + host;
+            const bool locked = room.value("locked").toBool();
+            if (locked)
+                label += QStringLiteral("  🔒");
             label += tr("  ·  %1 participant(s)  ·  ").arg(participants) + code;
             QListWidgetItem *item = new QListWidgetItem(label, mCloudRoomsList);
             item->setData(Qt::UserRole, code);
             item->setData(Qt::UserRole + 1, title);
+            item->setData(Qt::UserRole + 2, locked);
             item->setToolTip(tr("Double-click to join %1").arg(title));
             if (code == selectedCode)
                 mCloudRoomsList->setCurrentItem(item);
@@ -1111,7 +1155,8 @@ void CollabDialog::joinCloudRoom()
     setCloudStatus(tr("Connecting to cloud room %1…").arg(code), false);
     emit sessionChanged();
     QString error;
-    if (!mClient->join(QUrl(cloudRelayUrl()), code, name, mEditor, &error))
+    const QString password = mCloudPassword ? mCloudPassword->text() : QString();
+    if (!mClient->join(QUrl(cloudRelayUrl()), code, name, mEditor, &error, password))
     {
         mCloudJoinedAsGuest = false;
         mCloudRoomCode.clear();

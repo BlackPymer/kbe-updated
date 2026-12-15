@@ -389,6 +389,8 @@ public:
     void cloneCommand(QList<QGraphicsItem*> itemList, SCgContour* parent);
 
     QGraphicsItem* itemAt(const QPointF & point) const;
+    //! Innermost live contour whose polygon contains the scene point.
+    SCgContour* contourAt(const QPointF &scenePos, QGraphicsItem *exclude = 0) const;
 
 private:
     QVector<SCgMode*> mSceneModes;

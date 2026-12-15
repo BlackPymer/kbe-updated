@@ -318,6 +318,16 @@ void CollabServer::setCode(const QString &code)
     mCode = code.trimmed().toUpper();
 }
 
+QString CollabServer::password() const
+{
+    return mPassword;
+}
+
+void CollabServer::setPassword(const QString &password)
+{
+    mPassword = password;
+}
+
 QString CollabServer::preferredAddress() const
 {
     // Prefer a classic LAN address over container / VPN / CGNAT addresses.
@@ -725,8 +735,16 @@ void CollabServer::handleRequest(QTcpSocket *socket, const Request &request)
     const QUrlQuery query(url);
     const QString providedCode = query.queryItemValue("code").trimmed().toUpper();
     const QString name = query.queryItemValue("name").trimmed();
+    const QString providedPassword = query.queryItemValue("password");
 
-    if (!name.isEmpty())
+    const bool passwordOk = mPassword.isEmpty() || providedPassword == mPassword;
+    const QByteArray passwordError = mPassword.isEmpty() || providedPassword == mPassword
+            ? QByteArray()
+            : (providedPassword.isEmpty()
+               ? QByteArrayLiteral("{\"error\":\"password required\"}")
+               : QByteArrayLiteral("{\"error\":\"invalid password\"}"));
+
+    if (!name.isEmpty() && passwordOk)
     {
         const bool isNew = !mPeers.contains(name);
         mPeers[name] = QDateTime::currentDateTimeUtc();
@@ -748,11 +766,17 @@ void CollabServer::handleRequest(QTcpSocket *socket, const Request &request)
             sendResponse(socket, 403, "application/json", "{\"error\":\"invalid code\"}");
             return;
         }
+        if (!passwordError.isEmpty())
+        {
+            sendResponse(socket, 401, "application/json", passwordError);
+            return;
+        }
 
         QJsonObject info;
         info["name"] = mPartyName;
         info["code"] = mCode;
         info["revision"] = mRevision;
+        info["locked"] = !mPassword.isEmpty();
         info["participants"] = QJsonArray::fromStringList(participants());
         sendResponse(socket, 200, "application/json",
                      QJsonDocument(info).toJson(QJsonDocument::Compact));
@@ -762,6 +786,11 @@ void CollabServer::handleRequest(QTcpSocket *socket, const Request &request)
     if (!mCode.isEmpty() && providedCode != mCode)
     {
         sendResponse(socket, 403, "application/json", "{\"error\":\"invalid code\"}");
+        return;
+    }
+    if (!passwordError.isEmpty())
+    {
+        sendResponse(socket, 401, "application/json", passwordError);
         return;
     }
 
@@ -882,6 +911,8 @@ void CollabServer::sendResponse(QTcpSocket *socket, int status, const QByteArray
     const char *reason = "OK";
     if (status == 400)
         reason = "Bad Request";
+    else if (status == 401)
+        reason = "Unauthorized";
     else if (status == 403)
         reason = "Forbidden";
     else if (status == 404)

@@ -76,7 +76,8 @@ private:
     QWidget *createJoinTab();
     void setStatus(const QString &text, bool error = false);
     void setCloudStatus(const QString &text, bool error = false);
-    void createCloudRoom(const QString &displayName, const QString &title);
+    void createCloudRoom(const QString &displayName, const QString &title,
+                         const QString &password);
     void stopCloudHosting();
     QString displayName() const;
 
@@ -89,11 +90,13 @@ private:
     QLineEdit *mCodeEdit;
     QLineEdit *mLinkEdit;
     QLineEdit *mAddressEdit;
+    QLineEdit *mHostPassword;
     QListWidget *mParticipants;
     QPushButton *mHostButton;
     QPushButton *mCopyButton;
 
     QLineEdit *mDisplayName;
+    QLineEdit *mCloudPassword;
     QComboBox *mHostMode;
     QLabel *mHostModeHint;
 
@@ -112,6 +115,7 @@ private:
 
     QLineEdit *mJoinAddress;
     QLineEdit *mJoinCode;
+    QLineEdit *mJoinPassword;
     QPushButton *mJoinButton;
     QLabel *mJoinStatus;
 
