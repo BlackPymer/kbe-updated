@@ -295,6 +295,15 @@ void CollabClient::notifyLocalChange()
     mUploadTimer->start();
 }
 
+void CollabClient::publishCurrentState()
+{
+    if (!mJoined || !mEditor)
+        return;
+    mLastSent.clear();
+    mPendingLocalChange = true;
+    mUploadTimer->start(0);
+}
+
 QUrl CollabClient::endpoint(const QString &path) const
 {
     QUrl url = mBaseUrl;

@@ -1,5 +1,11 @@
 # KBE Studio auto-update
 
+KBE checks for a newer build automatically at startup. When an update is
+available it shows a prompt with an **Update** button and a
+**Don't notify me about updates** checkbox (the same setting is in
+Settings → Notify me about new versions). **Help → Check for updates…** runs
+the check manually even when automatic notifications are disabled.
+
 The portable archives include `tools/kbe_update.py` and a small launcher:
 
 | Platform | Launcher |
@@ -9,17 +15,16 @@ The portable archives include `tools/kbe_update.py` and a small launcher:
 | macOS | `./update.command` |
 
 Both launchers pass their arguments to the Python script. The script checks
-the rolling GitHub release, compares versions (for example `0.6.3` → `0.6.4`),
+the rolling GitHub release, compares versions (for example `0.6.4` → `0.7.0`),
 downloads the matching ZIP and replaces the installation directory. There is
 no third-party update server: only GitHub releases are used.
 
 ## Updating from r15 or older
 
 r15 and older releases shipped an updater that only understood asset names
-containing `-rNN-`. The rolling release keeps temporary `-r0-` bridge copies
-for 0.6.x, so `./update.sh` from such an installation updates to the current
-0.6.x build once. After that the normal updater (0.6.x+) is installed and the
-bridge is no longer needed.
+containing `-rNN-`. The rolling release keeps temporary `-r0-` bridge copies,
+so `./update.sh` from such an installation updates to the current build once.
+After that the normal updater (0.6.x+) is installed and the bridge is ignored.
 
 ## Requirements
 
@@ -74,6 +79,9 @@ update.cmd --yes
 | `--repo OWNER/REPO` | use another repository |
 | `--install-dir PATH` | update another unpacked copy |
 | `--from-zip FILE.zip [--revision rNN]` | install a local archive (offline/testing; `--revision` is legacy-only) |
+| `--wait-pid PID` | wait for KBE to close before replacing files (used by in-app update) |
+| `--progress-file FILE` | write update phases (`starting`, `downloading`, `extracting`, `ready`, `error`) |
+| `--log-file FILE` | redirect updater output to a log file |
 
 ## Rollback
 

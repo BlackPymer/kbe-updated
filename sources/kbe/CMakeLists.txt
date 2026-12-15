@@ -14,6 +14,7 @@ set(KBE_SOURCES
     collaboration/collabserver.cpp
     collaboration/collabclient.cpp
     collaboration/collabdialog.cpp
+    updatechecker.cpp
 )
 
 set(KBE_HEADERS
@@ -31,6 +32,7 @@ set(KBE_HEADERS
     collaboration/collabserver.h
     collaboration/collabclient.h
     collaboration/collabdialog.h
+    updatechecker.h
     interfaces/plugininterface.h
     interfaces/editorinterface.h
     interfaces/collaborationcursor.h

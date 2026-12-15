@@ -9,10 +9,29 @@ of approaches for the next iteration.
 
 ## 1. What is implemented
 
-### User flow
+### Cloud rooms (KBE Cloud relay)
+
+The default cloud relay is `https://kbe-relay.g39palchevski.workers.dev`
+(source: [BlackPymer/kbe-server](https://github.com/BlackPymer/kbe-server)).
+It is a Cloudflare Worker with SQLite-backed Durable Objects: a global
+`Registry` tracks active rooms and one `Room` object holds state, per-peer
+merge baselines, participants and cursors. Free-plan limits apply.
+
+In the Live dialog:
+
+- **Host a session** offers `KBE Cloud relay` (default) and
+  `Local network / Tailscale` hosting modes. A cloud room is created with
+  `POST /rooms`, then KBE joins it as a normal client and seeds the state.
+- **Join cloud room** lists active rooms from `GET /rooms` (refreshed every
+  4 seconds); select a room and press **Join** / double-click.
+- **Local sessions** keeps LAN UDP discovery, manual invite links and
+  Tailscale/HTTP addresses.
+- The relay URL can be changed in Settings or with `KBE_CLOUD_RELAY`.
+
+### Local session flow
 
 1. Open a `.gwf` document.
-2. **Live → Start / join live session… → Start hosting**.
+2. **Live → Start / join live session… → Host a session → Local network / Tailscale → Start hosting**.
 3. KBE starts an embedded HTTP server on a random port and generates a
    6-character party code.
 4. **Copy link** produces `http://<lan-ip>:<port>/join?code=CODE`.
@@ -100,8 +119,9 @@ no CRDT and no offline branch merge — see the roadmap.
 
 ### Transport details
 
-* The host is the server; there is no cloud or relay component in the default
-  path.
+* Local sessions use KBE's embedded HTTP host directly. Cloud rooms use the
+  built-in KBE Cloud Worker relay (`kbe-server`) so guests only need a room
+  invite link; the host's document is uploaded to that relay for the session.
 * UDP discovery beacon on port `45454` (broadcast, local network only) lets
   guests find sessions without typing an IP. The party code is included in
   the beacon; disable discovery by not using public networks if that matters.
@@ -132,8 +152,9 @@ no CRDT and no offline branch merge — see the roadmap.
 * **No TLS** in the embedded server. LAN traffic is plain HTTP. Use it on a
   trusted network, or put it behind a private tunnel (Tailscale) / Cloudflare
   HTTPS tunnel.
-* Anyone with the code (and network access) can read and edit. This is a
-  “party” model, not enterprise access control.
+* Anyone with the code (or seeing a public cloud room in the room list) can
+  read and edit. Cloud rooms are listed publicly on the relay while active.
+  This is a “party” model, not enterprise access control.
 * The invite page reveals the party code by design.
 * Cloudflare Quick Tunnels terminate TLS at Cloudflare; Cloudflare can see the
   plaintext. Do not use public tunnels for confidential material.

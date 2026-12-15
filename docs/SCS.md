@@ -83,6 +83,25 @@ deleting and recreating them at default positions.  Ordinary unique
 identifiers are still written verbatim, and default nodes are declared with
 `node <- sc_node;;` so isolated vertices are not lost.
 
+Every node has such a metadata comment with its scene coordinates and
+identifier position, and every generated statement carries an inline
+`// kbe-coords x,y;...` comment listing the coordinates of its vertices:
+
+```text
+// kbe-node apple uid=<uuid> idtf=apple type=node%2Fconst%2Fmaterial x=240 y=160 idtf_pos=0
+apple <- sc_node_material;; // kbe-coords 240,160
+apple -> pear;; // kbe-coords 240,160;480,220
+```
+
+Both comment forms are ordinary SCS line comments, ignored by OSTIS, so the
+file remains a valid SCS document.  KBE reads the `// kbe-node` coordinates
+back during import, which keeps the layout stable across any SCS edit.
+
+In the SCS editor, moving the text cursor onto one coordinate pair inside a
+`// kbe-coords` comment highlights the matching vertex in the graph and
+highlights the corresponding token in the statement line (statements can
+mention three or more objects, e.g. an edge with an attribute).
+
 ## Contours
 
 SCg contours are represented as structure-like elements with membership

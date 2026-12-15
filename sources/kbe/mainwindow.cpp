@@ -20,6 +20,7 @@
 #include "collaboration/collabclient.h"
 #include "collaboration/collabdialog.h"
 #include "collaboration/collabserver.h"
+#include "updatechecker.h"
 #include "interfaces/iconpainter.h"
 
 #include "version.h"
@@ -50,6 +51,7 @@
 #include <QUrlQuery>
 #include <QScreen>
 #include <QSignalBlocker>
+#include <QTimer>
 
 MainWindow* MainWindow::mInstance = 0;
 
@@ -72,6 +74,7 @@ MainWindow::MainWindow(QWidget *parent)
     , mCollabClient(0)
     , mCollabDialog(0)
     , mCollabEditor(0)
+    , mUpdateChecker(new UpdateChecker(this))
     , mStatusTheme(0)
     , mStatusCollab(0)
     , mThemeAction(0)
@@ -110,6 +113,8 @@ MainWindow::MainWindow(QWidget *parent)
     createActions();
     createToolBars();
     createModernMenus();
+
+    QTimer::singleShot(1500, this, [this]() { checkForUpdates(false); });
 
     mStatusTheme = new QLabel(this);
     mStatusCollab = new QLabel(this);
@@ -404,6 +409,10 @@ void MainWindow::createModernMenus()
     menuBar()->removeAction(viewMenu->menuAction());
     menuBar()->insertMenu(helpAction, liveMenu);
     menuBar()->insertMenu(helpAction, viewMenu);
+
+    QAction *checkUpdates = new QAction(tr("Check for updates…"), this);
+    connect(checkUpdates, &QAction::triggered, this, [this]() { checkForUpdates(true); });
+    ui->menuHelp->insertAction(ui->actionAbout, checkUpdates);
 }
 
 void MainWindow::updateWelcomePage()
@@ -476,6 +485,12 @@ void MainWindow::clearCollaborationCursors()
 {
     if (mCollabEditor)
         mCollabEditor->setCollaborationCursors(QVector<CollaborationCursor>());
+}
+
+void MainWindow::checkForUpdates(bool manual)
+{
+    if (mUpdateChecker)
+        mUpdateChecker->check(manual);
 }
 
 void MainWindow::updateCollabStatus()

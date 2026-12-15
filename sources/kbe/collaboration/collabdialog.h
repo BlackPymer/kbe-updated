@@ -9,6 +9,7 @@
 #include <QDateTime>
 #include <QDialog>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QMap>
 #include <QUrl>
 
@@ -17,6 +18,11 @@ class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
 class QPushButton;
+class QComboBox;
+class QNetworkAccessManager;
+class QNetworkReply;
+class QShowEvent;
+class QHideEvent;
 class QTabWidget;
 class QUdpSocket;
 class QTimer;
@@ -38,11 +44,18 @@ public:
     //! Pre-fill the join form from a shared link and optionally connect.
     void prepareJoin(const QUrl &serverUrl, const QString &code, bool autoJoin = true);
 
+    //! Base URL of the optional cloud relay.
+    static QString cloudRelayUrl();
+
     //! Current invite link (respects the address edited by the host).
     QString currentLink() const;
 
 signals:
     void sessionChanged();
+
+protected:
+    void showEvent(QShowEvent *event);
+    void hideEvent(QHideEvent *event);
 
 private slots:
     void startHosting();
@@ -54,11 +67,18 @@ private slots:
     void readDiscovery();
     void refreshDiscovery();
     void useDiscoveredSession(QListWidgetItem *item);
+    void refreshCloudRooms();
+    void joinCloudRoom();
 
 private:
     QWidget *createHostTab();
+    QWidget *createCloudTab();
     QWidget *createJoinTab();
     void setStatus(const QString &text, bool error = false);
+    void setCloudStatus(const QString &text, bool error = false);
+    void createCloudRoom(const QString &displayName, const QString &title);
+    void stopCloudHosting();
+    QString displayName() const;
 
     CollabServer *mServer;
     CollabClient *mClient;
@@ -73,9 +93,25 @@ private:
     QPushButton *mHostButton;
     QPushButton *mCopyButton;
 
+    QLineEdit *mDisplayName;
+    QComboBox *mHostMode;
+    QLabel *mHostModeHint;
+
+    QListWidget *mCloudRoomsList;
+    QLabel *mCloudStatus;
+    QPushButton *mCloudRefreshButton;
+    QPushButton *mCloudJoinButton;
+    QNetworkAccessManager *mCloudNetwork;
+    QTimer *mCloudRoomsTimer;
+    QNetworkReply *mCloudRoomsReply;
+    bool mCloudAvailable;
+    bool mCloudHosted;
+    bool mCloudJoinedAsGuest;
+    QString mCloudRoomCode;
+    QString mCloudRoomName;
+
     QLineEdit *mJoinAddress;
     QLineEdit *mJoinCode;
-    QLineEdit *mJoinName;
     QPushButton *mJoinButton;
     QLabel *mJoinStatus;
 

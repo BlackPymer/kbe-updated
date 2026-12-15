@@ -23,6 +23,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QTimer>
 #include <QUrl>
 #include <QUndoStack>
@@ -397,6 +400,79 @@ static void testScsEditKeepsDuplicateNodesOnline()
     server.stop();
 }
 
+static void testCloudRelayIfRequested()
+{
+    const QString base = qEnvironmentVariable("KBE_CLOUD_TEST_URL").trimmed();
+    if (base.isEmpty())
+        return;
+    QString baseUrl = base;
+    while (baseUrl.endsWith(QLatin1Char('/')))
+        baseUrl.chop(1);
+
+    SCgWindow hostWindow("cloud-host");
+    SCgWindow guestWindow("cloud-guest");
+    CHECK(hostWindow.deserializeDocument(stateWithIdtf("Cloud initial")),
+          "cloud host document must accept a state");
+    hostWindow.undoStack()->clear();
+
+    QNetworkAccessManager network;
+    QNetworkRequest createRequest(QUrl(baseUrl + QStringLiteral("/rooms")));
+    createRequest.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    QJsonObject roomBody;
+    roomBody["title"] = "KBE test room";
+    roomBody["host"] = "CloudHost";
+    QNetworkReply *createReply = network.post(
+                createRequest, QJsonDocument(roomBody).toJson(QJsonDocument::Compact));
+    QEventLoop createLoop;
+    QObject::connect(createReply, &QNetworkReply::finished, &createLoop, &QEventLoop::quit);
+    QTimer::singleShot(8000, &createLoop, &QEventLoop::quit);
+    createLoop.exec();
+    const QString code = QJsonDocument::fromJson(createReply->readAll()).object()
+            .value("code").toString();
+    createReply->deleteLater();
+    CHECK(!code.isEmpty(), "cloud relay must create a room");
+
+    CollabClient hostClient;
+    CollabClient guestClient;
+    QString error;
+    CHECK(hostClient.join(QUrl(baseUrl), code, "CloudHost", &hostWindow, &error),
+          qPrintable("cloud host must join: " + error));
+    waitFor(700);
+    hostClient.publishCurrentState();
+    waitFor(900);
+    CHECK(guestClient.join(QUrl(baseUrl), code, "CloudGuest", &guestWindow, &error),
+          qPrintable("cloud guest must join: " + error));
+    waitFor(1400);
+    CHECK(guestWindow.serializeDocument().contains("Cloud initial"),
+          "cloud guest must receive the host document");
+    CHECK(hostWindow.serializeDocument().contains("Cloud initial"),
+          "cloud host must keep its initial document");
+
+    CHECK(guestWindow.deserializeDocument(stateWithIdtf("Cloud guest edit")),
+          "cloud guest edit must apply locally");
+    guestClient.notifyLocalChange();
+    waitFor(1600);
+    CHECK(hostWindow.serializeDocument().contains("Cloud guest edit"),
+          "cloud host must receive the guest edit");
+
+    CHECK(hostWindow.deserializeDocument(stateWithIdtf("Cloud host edit")),
+          "cloud host edit must apply locally");
+    hostClient.notifyLocalChange();
+    waitFor(1600);
+    CHECK(guestWindow.serializeDocument().contains("Cloud host edit"),
+          "cloud guest must receive the host edit");
+
+    guestClient.leave();
+    hostClient.leave();
+    QNetworkRequest deleteRequest(QUrl(baseUrl + QStringLiteral("/rooms?code=") + code));
+    QNetworkReply *deleteReply = network.sendCustomRequest(deleteRequest, "DELETE");
+    QEventLoop deleteLoop;
+    QObject::connect(deleteReply, &QNetworkReply::finished, &deleteLoop, &QEventLoop::quit);
+    QTimer::singleShot(4000, &deleteLoop, &QEventLoop::quit);
+    deleteLoop.exec();
+    deleteReply->deleteLater();
+}
+
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
@@ -595,6 +671,8 @@ int main(int argc, char *argv[])
     secondClient.leave();
     client.leave();
     server.stop();
+
+    testCloudRelayIfRequested();
 
     testConcurrentEditsWhileDragging();
     testHostDrawingKeepsGuestEdit();

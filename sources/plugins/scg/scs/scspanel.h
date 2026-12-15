@@ -8,8 +8,11 @@
 
 #include "interfaces/collaborationcursor.h"
 
-#include <QWidget>
+#include <QHash>
+#include <QPointF>
+#include <QString>
 #include <QVector>
+#include <QWidget>
 
 class QLabel;
 class QPlainTextEdit;
@@ -44,14 +47,24 @@ public:
 signals:
     //! Emitted after a short idle period, not on every keystroke.
     void textEdited(const QString &text);
+    //! The text cursor is on a coordinate pair inside `// kbe-coords`.
+    void sceneCoordinateHovered(const QPointF &position);
+    //! The cursor left a coordinate pair / coordinate highlight was cleared.
+    void sceneCoordinateCleared();
 
 private slots:
     void onEditorChanged();
+    void onCursorPositionChanged();
 
 private:
+    void clearCoordinateHighlight(bool notify = true);
+
     QPlainTextEdit *mEditor;
     QLabel *mStatus;
     QString mLastMeaningfulText;
     QTimer *mTimer;
     QSyntaxHighlighter *mHighlighter;
+    QString mCoordinateTokenText;
+    QHash<QString, QString> mCoordinateTokens;
+    bool mCoordinateHighlightActive;
 };

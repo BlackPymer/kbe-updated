@@ -89,6 +89,10 @@ int main(int argc, char *argv[])
             openLiveDialog = true;
             hostLive = true;
         }
+        else if (commandLine.at(i) == "--no-update-check")
+        {
+            a.setProperty("kbe-no-update-check", true);
+        }
     }
 
     if (!screenshotPath.isEmpty())

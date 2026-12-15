@@ -444,6 +444,12 @@ static void testScsBlankLinesKeepLayout()
     scene.createSCgPair(b, c, QVector<QPointF>());
 
     const QString original = Scs::Converter::generate(&scene);
+    CHECK(original.contains(QStringLiteral("// kbe-node blank_a")),
+          "every node must have a coordinate metadata comment");
+    CHECK(original.contains(QStringLiteral("x=120 y=90")),
+          "node metadata must include scene coordinates");
+    CHECK(original.contains(QStringLiteral("// kbe-coords 120,90")),
+          "each SCS statement must list the coordinates of its vertices");
     QStringList variants;
     variants << original;
     variants << QStringLiteral("\n") + original;
@@ -504,6 +510,37 @@ static void testNestedContourGeometryRepairsParenting()
     outer->setPos(outer->pos() + QPointF(70, 30));
     CHECK(pointsClose(inner->scenePos(), before + QPointF(70, 30)),
           "moving the repaired outer contour must move its child");
+}
+
+static void testScsTripleCoordinateComments()
+{
+    const QString input = QStringLiteral("a -> b: c;;\n");
+    const Scs::Document document = Scs::Converter::parse(input);
+    CHECK(document.errors.isEmpty(), "attribute SCS must parse");
+    QUndoStack undo;
+    SCgScene scene(&undo);
+    QString error;
+    CHECK(Scs::Converter::apply(&scene, document, &error), "attribute SCS must apply");
+    const QString text = Scs::Converter::generate(&scene);
+    CHECK(text.contains(QStringLiteral("x=")) && text.contains(QStringLiteral("y=")),
+          "generated SCS must contain node coordinates");
+    bool foundThree = false;
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (const QString &line : lines)
+    {
+        const QString marker = QStringLiteral("// kbe-coords ");
+        const int start = line.indexOf(marker);
+        if (start < 0)
+            continue;
+        const QStringList coordinates = line.mid(start + marker.size()).trimmed()
+                .split(QLatin1Char(';'), QString::SkipEmptyParts);
+        if (coordinates.size() >= 3)
+        {
+            foundThree = true;
+            break;
+        }
+    }
+    CHECK(foundThree, "a line with three objects must list three coordinate pairs");
 }
 
 static void testScsEdgeKindsAndSuffixes()
@@ -1068,6 +1105,7 @@ int main(int argc, char *argv[])
     testScsPreservesExistingLayout();
     testScsBlankLinesKeepLayout();
     testNestedContourGeometryRepairsParenting();
+    testScsTripleCoordinateComments();
     testScsEdgeKindsAndSuffixes();
     testArrowToEdgeUsesMiddle();
     testScsPreservesContours();

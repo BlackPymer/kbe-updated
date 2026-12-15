@@ -19,16 +19,21 @@
 #include "arrangers/scgarrangergrid.h"
 #include "gwf/gwffilewriter.h"
 #include "scs/scspanel.h"
+#include "scs/scsconverter.h"
 #include "scgconfig.h"
 
 #include <QApplication>
 #include <QDialog>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPlainTextEdit>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextEdit>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -288,6 +293,84 @@ static void testScsContourProject()
               "both contour children must survive the project round trip");
     }
     reopened.close();
+}
+
+static void testScsCoordinateHighlight()
+{
+    SCgWindow window("scs-coordinate-highlight");
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(1100, 720);
+    window.show();
+    SCgScene *scene = window.findChild<SCgScene*>();
+    SCgScsPanel *panel = window.findChild<SCgScsPanel*>();
+    CHECK(scene && panel, "coordinate highlight needs scene and SCS panel");
+    if (!scene || !panel)
+        return;
+
+    SCgNode *a = scene->createSCgNode(QPointF(100, 100));
+    a->setIdtfValue("a");
+    SCgNode *b = scene->createSCgNode(QPointF(300, 100));
+    b->setIdtfValue("b");
+    SCgNode *c = scene->createSCgNode(QPointF(300, 300));
+    c->setIdtfValue("c");
+    SCgPair *ab = scene->createSCgPair(a, b, QVector<QPointF>());
+    scene->createSCgPair(c, ab, QVector<QPointF>());
+
+    const QString text = Scs::Converter::generate(scene);
+    panel->setText(text);
+    QPlainTextEdit *editor = panel->findChild<QPlainTextEdit*>("scsEditor");
+    CHECK(editor != 0, "SCS editor must exist");
+    if (!editor)
+        return;
+
+    int targetPosition = -1;
+    QString targetToken;
+    for (QTextBlock block = editor->document()->begin();
+         block.isValid(); block = block.next())
+    {
+        const QString line = block.text();
+        const QString marker = QStringLiteral("// kbe-coords ");
+        const int markerPos = line.indexOf(marker);
+        if (markerPos < 0)
+            continue;
+        const QString coords = line.mid(markerPos + marker.size()).trimmed();
+        const QStringList parts = coords.split(QLatin1Char(';'));
+        if (parts.size() < 3)
+            continue;
+        const QStringList xy = parts.at(1).trimmed().split(QLatin1Char(','));
+        if (xy.size() != 2)
+            continue;
+        const QPointF wanted(xy.at(0).toDouble(), xy.at(1).toDouble());
+        SCgNode *candidates[] = { a, b, c };
+        for (SCgNode *node : candidates)
+            if (pointsClose(node->scenePos(), wanted))
+                targetToken = node->idtfValue();
+        const int second = markerPos + marker.size() +
+                parts.at(0).size() + 1;
+        targetPosition = block.position() + second + 1;
+        break;
+    }
+    CHECK(targetPosition >= 0, "a three-vertex statement must have three coordinates");
+    if (targetPosition < 0)
+        return;
+
+    QTextCursor cursor(editor->document());
+    cursor.setPosition(targetPosition);
+    editor->setTextCursor(cursor);
+    QTest::qWait(80);
+
+    QGraphicsItem *selected = scene->selectedItems().isEmpty()
+            ? 0 : scene->selectedItems().first();
+    CHECK(selected != 0 && selected->type() == SCgNode::Type,
+          "placing the cursor on a coordinate must highlight the graph node");
+    if (selected && selected->type() == SCgNode::Type)
+        CHECK(static_cast<SCgNode*>(selected)->idtfValue() == targetToken,
+              "the highlighted graph node must match the coordinate token");
+    const QList<QTextEdit::ExtraSelection> selections = editor->extraSelections();
+    CHECK(!selections.isEmpty(), "the related SCS token must be highlighted");
+    if (!selections.isEmpty())
+        CHECK(selections.first().cursor.selectedText() == targetToken,
+              "the highlighted code token must match the coordinate object");
 }
 
 static void testSelectedIdentifierUsesSelectedColor()
@@ -637,8 +720,19 @@ static void testRemoteCursorAnimation()
     CHECK(pointsClose(remotePosition(), QPointF(100, 100), 5.0),
           "cursor updates must not teleport between points");
 
-    QTest::qWait(60);
-    const QPointF middle = remotePosition();
+    // Wait for the animation timer to produce an intermediate frame.  A
+    // fixed sleep is flaky on slow CI runners (macOS arm64 can lag >60 ms).
+    QPointF middle;
+    QElapsedTimer animationTimer;
+    animationTimer.start();
+    while (animationTimer.elapsed() < 800)
+    {
+        QTest::qWait(10);
+        middle = remotePosition();
+        if (!pointsClose(middle, QPointF(100, 100), 10.0) &&
+            !pointsClose(middle, QPointF(500, 300), 10.0))
+            break;
+    }
     CHECK(!pointsClose(middle, QPointF(100, 100), 10.0) &&
           !pointsClose(middle, QPointF(500, 300), 10.0),
           "cursor must be animated smoothly between old and new position");
@@ -729,6 +823,7 @@ int main(int argc, char *argv[])
     window.close();
 
     testSelectedIdentifierUsesSelectedColor();
+    testScsCoordinateHighlight();
     testRemoteCursorAnimation();
     testScsBlankLineDoesNotReapply();
     testGridAlignmentKeepsCanvasGrid();

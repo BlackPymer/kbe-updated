@@ -400,11 +400,18 @@ struct NodeMeta
     QString mimeType;
     QString fileName;
     QString contentData;
+    bool hasPosition;
+    QPointF position;
+    bool hasIdtfPos;
+    int idtfPos;
 
     NodeMeta()
         : hasContent(false)
         , contentVisible(false)
         , contentType(0)
+        , hasPosition(false)
+        , hasIdtfPos(false)
+        , idtfPos(0)
     {
     }
 };
@@ -543,7 +550,9 @@ private:
             if (tokens.at(0) == QLatin1String("kbe-node"))
             {
                 NodeMeta meta;
-                meta.token = tokens.at(1);
+                meta.token = decodeMetaValue(tokens.at(1));
+                bool hasX = false, hasY = false;
+                double x = 0.0, y = 0.0;
                 for (int i = 2; i < tokens.size(); ++i)
                 {
                     const QString token = tokens.at(i);
@@ -555,6 +564,31 @@ private:
                         meta.typeAlias = decodeMetaValue(token.mid(5));
                     else if (token.startsWith(QLatin1String("content=")))
                         decodeNodeContentMeta(token.mid(8), meta);
+                    else if (token.startsWith(QLatin1String("x=")))
+                    {
+                        x = token.mid(2).toDouble();
+                        hasX = true;
+                    }
+                    else if (token.startsWith(QLatin1String("y=")))
+                    {
+                        y = token.mid(2).toDouble();
+                        hasY = true;
+                    }
+                    else if (token.startsWith(QLatin1String("idtf_pos=")))
+                    {
+                        bool ok = false;
+                        const int pos = token.mid(9).toInt(&ok);
+                        if (ok)
+                        {
+                            meta.hasIdtfPos = true;
+                            meta.idtfPos = pos;
+                        }
+                    }
+                }
+                if (hasX && hasY)
+                {
+                    meta.hasPosition = true;
+                    meta.position = QPointF(x, y);
                 }
                 if (!meta.token.isEmpty())
                 {
@@ -658,6 +692,10 @@ private:
             spec.uid = meta.uid;
             spec.hasMeta = true;
             spec.metaTypeAlias = meta.typeAlias;
+            spec.hasPosition = meta.hasPosition;
+            spec.position = meta.position;
+            spec.hasIdtfPos = meta.hasIdtfPos;
+            spec.idtfPos = meta.idtfPos;
             if (meta.hasContent)
             {
                 spec.metaHasContent = true;
@@ -1225,6 +1263,48 @@ QString syntheticNodeToken(SCgNode *node, QSet<QString> &usedTokens)
     return candidate;
 }
 
+QString formatCoordinateNumber(qreal value)
+{
+    return QString::number(value, 'g', 12);
+}
+
+QString formatCoordinate(const QPointF &point)
+{
+    return QStringLiteral("%1,%2")
+            .arg(formatCoordinateNumber(point.x()),
+                 formatCoordinateNumber(point.y()));
+}
+
+void collectCoordinateNodes(SCgObject *object, QSet<SCgObject*> &seen,
+                            QStringList &coordinates)
+{
+    if (!object || seen.contains(object))
+        return;
+    seen.insert(object);
+
+    if (object->type() == SCgNode::Type)
+        coordinates.append(formatCoordinate(object->scenePos()));
+    else if (object->type() == SCgPair::Type)
+    {
+        SCgPair *pair = static_cast<SCgPair*>(object);
+        collectCoordinateNodes(pair->beginObject(), seen, coordinates);
+        collectCoordinateNodes(pair->endObject(), seen, coordinates);
+    }
+    else if (object->type() == SCgContour::Type)
+        coordinates.append(formatCoordinate(object->scenePos()));
+}
+
+QString coordinateComment(const QList<SCgObject*> &objects)
+{
+    QStringList coordinates;
+    QSet<SCgObject*> seen;
+    for (SCgObject *object : objects)
+        collectCoordinateNodes(object, seen, coordinates);
+    if (coordinates.isEmpty())
+        return QString();
+    return QStringLiteral(" // kbe-coords ") + coordinates.join(QLatin1Char(';'));
+}
+
 } // namespace
 
 namespace Scs {
@@ -1320,20 +1400,35 @@ QString Converter::generate(SCgScene *scene)
     QStringList lines;
     lines.append(QStringLiteral("// kbe-contours-managed"));
 
+    // Emit one metadata comment for every node.  Besides preserving UIDs and
+    // unusual identifiers, the comment carries the scene position so a SCS
+    // edit never sends vertices to default grid coordinates.
     for (SCgNode *node : nodes)
     {
         const QString key = nodeKeys.value(node);
-        if (key.isEmpty() || key == node->idtfValue())
+        if (key.isEmpty())
             continue;
 
-        QString line = QStringLiteral("// kbe-node %1 uid=%2 idtf=%3 type=%4")
-                .arg(key,
-                     node->uid().toString(QUuid::WithoutBraces),
-                     encodeMetaValue(node->idtfValue()),
-                     encodeMetaValue(node->typeAlias()));
+        const QPointF pos = node->scenePos();
+        // Build by concatenation: percent-encoded identifiers contain %XX,
+        // which QString::arg would misinterpret as placeholders.
+        QString line = QStringLiteral("// kbe-node ") +
+                encodeMetaValue(key) +
+                QStringLiteral(" uid=") +
+                node->uid().toString(QUuid::WithoutBraces) +
+                QStringLiteral(" idtf=") +
+                encodeMetaValue(node->idtfValue()) +
+                QStringLiteral(" type=") +
+                encodeMetaValue(node->typeAlias()) +
+                QStringLiteral(" x=") +
+                formatCoordinateNumber(pos.x()) +
+                QStringLiteral(" y=") +
+                formatCoordinateNumber(pos.y()) +
+                QStringLiteral(" idtf_pos=") +
+                QString::number(int(node->idtfPos()));
         const QString content = encodeNodeContentMeta(node);
         if (!content.isEmpty())
-            line += QStringLiteral(" content=%1").arg(content);
+            line += QStringLiteral(" content=") + content;
         lines.append(line);
     }
 
@@ -1346,13 +1441,17 @@ QString Converter::generate(SCgScene *scene)
                           .arg(point.x(), 0, 'g', 12)
                           .arg(point.y(), 0, 'g', 12));
 
-        lines.append(QStringLiteral("// kbe-contour %1 points=%2 color=%3 back=%4 uid=%5")
+        const QPointF contourPos = contour->scenePos();
+        lines.append(QStringLiteral("// kbe-contour %1 points=%2 color=%3 back=%4 uid=%5 x=%6 y=%7")
                      .arg(id,
                           points.join(QLatin1Char(';')),
                           contour->color().name(QColor::HexArgb),
                           contour->colorBack().name(QColor::HexArgb),
-                          contour->uid().toString(QUuid::WithoutBraces)));
-        lines.append(QStringLiteral("%1 <- kbe_contour;;").arg(id));
+                          contour->uid().toString(QUuid::WithoutBraces),
+                          formatCoordinateNumber(contourPos.x()),
+                          formatCoordinateNumber(contourPos.y())));
+        lines.append(QStringLiteral("%1 <- kbe_contour;;").arg(id) +
+                     coordinateComment(QList<SCgObject*>() << contour));
 
         for (QGraphicsItem *childItem : contour->childItems())
         {
@@ -1371,7 +1470,8 @@ QString Converter::generate(SCgScene *scene)
                 childExpression = expressionFor(child, visiting, &referencedPairs,
                                                 nodeKeys);
             if (!childExpression.isEmpty())
-                lines.append(QStringLiteral("%1 -> %2;;").arg(id, childExpression));
+                lines.append(QStringLiteral("%1 -> %2;;").arg(id, childExpression) +
+                             coordinateComment(QList<SCgObject*>() << child));
         }
     }
 
@@ -1380,7 +1480,8 @@ QString Converter::generate(SCgScene *scene)
         const QString keynode = typeToKeynode(node->typeAlias());
         if (!keynode.isEmpty())
             lines.append(QStringLiteral("%1 <- %2;;")
-                         .arg(nodeKeys.value(node), keynode));
+                         .arg(nodeKeys.value(node), keynode) +
+                         coordinateComment(QList<SCgObject*>() << node));
     }
 
     const auto endpoint = [](SCgObject *object) -> SCgObject* {
@@ -1407,7 +1508,8 @@ QString Converter::generate(SCgScene *scene)
                                             &referencedPairs, nodeKeys);
         const QString end = expressionFor(endObject, visiting,
                                           &referencedPairs, nodeKeys);
-        lines.append(QStringLiteral("%1 %2 %3;;").arg(begin, op.op, end));
+        lines.append(QStringLiteral("%1 %2 %3;;").arg(begin, op.op, end) +
+                     coordinateComment(QList<SCgObject*>() << beginObject << endObject));
     }
 
     // Pairs referenced as compound endpoints are emitted in the sentence that
@@ -1833,6 +1935,27 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
     scene->clearSelection();
 
     scene->normalizeContourHierarchy();
+
+    // Restore node coordinates from the per-node metadata comments.  This is
+    // what makes ordinary SCS edits layout-safe; documents without these
+    // comments still keep positions for nodes that can be matched by UID/idtf.
+    for (const NodeSpec &spec : document.nodes)
+    {
+        SCgNode *node = nodesByKey.value(spec.key, 0);
+        if (!node)
+            continue;
+        if (spec.hasIdtfPos && spec.idtfPos >= 0 && spec.idtfPos <= 5)
+            node->setIdtfPos(SCgNode::IdentifierPosition(spec.idtfPos));
+        if (spec.hasPosition)
+        {
+            QGraphicsItem *parent = node->parentItem();
+            if (parent && parent->type() == SCgContour::Type)
+                node->setPos(parent->mapFromScene(spec.position));
+            else
+                node->setPos(spec.position);
+        }
+    }
+
     scene->update();
     return true;
 }

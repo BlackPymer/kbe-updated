@@ -165,6 +165,10 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     mSplitter->setSizes(QList<int>() << 760 << 420);
     connect(mScsPanel, &SCgScsPanel::textEdited,
             this, &SCgWindow::onScsTextEdited);
+    connect(mScsPanel, &SCgScsPanel::sceneCoordinateHovered,
+            this, &SCgWindow::highlightSceneCoordinate);
+    connect(mScsPanel, &SCgScsPanel::sceneCoordinateCleared,
+            this, &SCgWindow::clearSceneCoordinateHighlight);
     mView->viewport()->installEventFilter(this);
     if (mScsPanel->editorViewport())
     {
@@ -531,6 +535,41 @@ QIcon SCgWindow::icon() const
 bool SCgWindow::isScsPanelVisible() const
 {
     return mScsPanel && !mScsPanel->isHidden();
+}
+
+void SCgWindow::highlightSceneCoordinate(const QPointF &position)
+{
+    if (!mScene || !mView)
+        return;
+    SCgObject *best = 0;
+    qreal bestDistance = 3.0;
+    for (QGraphicsItem *item : mScene->items())
+    {
+        if (!item || (item->type() != SCgNode::Type &&
+                      item->type() != SCgContour::Type))
+            continue;
+        SCgObject *object = static_cast<SCgObject*>(item);
+        if (object->isDead())
+            continue;
+        const qreal distance = QLineF(object->scenePos(), position).length();
+        if (distance < bestDistance)
+        {
+            bestDistance = distance;
+            best = object;
+        }
+    }
+    mScene->clearSelection();
+    if (best)
+    {
+        best->setSelected(true);
+        mView->ensureVisible(best, 80, 80);
+    }
+}
+
+void SCgWindow::clearSceneCoordinateHighlight()
+{
+    if (mScene)
+        mScene->clearSelection();
 }
 
 bool SCgWindow::localCollaborationCursor(CollaborationCursor *cursor) const

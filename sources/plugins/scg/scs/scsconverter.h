@@ -42,6 +42,12 @@ struct NodeSpec
     QString metaContentData;
     int metaContentType;
 
+    //! Layout stored in the `// kbe-node ... x= y= idtf_pos=` comment.
+    bool hasPosition;
+    QPointF position;
+    bool hasIdtfPos;
+    int idtfPos;
+
     NodeSpec()
         : contentType(0)
         , hasContent(false)
@@ -50,6 +56,9 @@ struct NodeSpec
         , metaHasContent(false)
         , metaContentVisible(false)
         , metaContentType(0)
+        , hasPosition(false)
+        , hasIdtfPos(false)
+        , idtfPos(0)
     {
     }
 };

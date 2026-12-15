@@ -37,13 +37,25 @@ REPOSITORY = "BlackPymer/kbe-updated"
 USER_AGENT = "KBE-Studio-Updater/1.0"
 UPDATE_AVAILABLE = 10
 PRODUCT_PREFIX = "KBE-Studio-"
+PROGRESS_FILE = None
 
 
 def eprint(*args: object) -> None:
     print(*args, file=sys.stderr)
 
 
+def report_progress(state: str, detail: str = "") -> None:
+    if PROGRESS_FILE is None:
+        return
+    try:
+        text = state + ((" " + detail) if detail else "")
+        Path(PROGRESS_FILE).write_text(text + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def die(message: str, code: int = 1) -> "None":
+    report_progress("error", message)
     eprint("error: " + message)
     raise SystemExit(code)
 
@@ -79,7 +91,7 @@ def revision_number(value: str) -> int:
 def parse_asset_name(name: str) -> tuple:
     """Return (version, revision, platform) from a release asset name.
 
-    Current releases use ``KBE-Studio-0.6.4-linux-x86_64.zip``.  The older
+    Current releases use ``KBE-Studio-0.7.0-linux-x86_64.zip``.  The older
     ``KBE-Studio-0.5.0-r15-...`` form is still accepted so that installations
     built before the switch can update themselves.
     """
@@ -339,6 +351,43 @@ def ensure_executables(root: Path) -> None:
                 pass
 
 
+def pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if sys.platform.startswith("win"):
+        try:
+            result = subprocess.run(
+                ["tasklist", "/FI", "PID eq %d" % pid, "/FO", "CSV", "/NH"],
+                capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return ('"%d"' % pid) in (result.stdout or "")
+    try:
+        stat = Path("/proc/%d/stat" % pid)
+        if stat.is_file():
+            fields = stat.read_text(encoding="ascii", errors="replace").rsplit(")", 1)
+            if len(fields) == 2 and fields[1].strip().startswith("Z"):
+                return False
+    except OSError:
+        pass
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def wait_for_pid(pid: int, timeout: float = 180.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not pid_alive(pid):
+            return True
+        time.sleep(0.25)
+    return not pid_alive(pid)
+
+
 def app_is_running(install_dir: Path) -> bool:
     """Best-effort check that prevents replacing a running Windows build."""
     if sys.platform.startswith("win"):
@@ -472,7 +521,25 @@ def main() -> int:
                         help="install a local ZIP instead of downloading")
     parser.add_argument("--revision", default="",
                         help="legacy build revision for --from-zip, e.g. r15")
+    parser.add_argument("--wait-pid", type=int, default=0,
+                        help="wait for this process id to exit before replacing files")
+    parser.add_argument("--progress-file", default="",
+                        help="write update progress states to this file")
+    parser.add_argument("--log-file", default="",
+                        help="redirect updater output to this file")
     args = parser.parse_args()
+
+    global PROGRESS_FILE
+    if args.progress_file:
+        PROGRESS_FILE = args.progress_file
+        report_progress("starting")
+    if args.log_file:
+        try:
+            log_stream = open(args.log_file, "a", encoding="utf-8", buffering=1)
+            sys.stdout = log_stream
+            sys.stderr = log_stream
+        except OSError:
+            pass
 
     script_dir = Path(__file__).resolve().parent
     install_dir = Path(args.install_dir).expanduser() if args.install_dir \
@@ -545,6 +612,7 @@ def main() -> int:
                     print("Cancelled.")
                     return 0
 
+            report_progress("downloading", asset["name"])
             archive = temp_dir / asset["name"]
             print("Downloading " + asset["browser_download_url"])
             size = download(asset["browser_download_url"], archive, token,
@@ -566,6 +634,7 @@ def main() -> int:
                 eprint("warning: release has no SHA256 checksum; "
                        "only the published size was verified")
 
+        report_progress("extracting", archive.name)
         print("Extracting " + archive.name)
         extract_dir = temp_dir / "extract"
         extract_dir.mkdir()
@@ -579,7 +648,15 @@ def main() -> int:
 
         if args.dry_run:
             print("Dry run: archive is valid; nothing was replaced.")
+            report_progress("done")
             return 0
+
+        if args.wait_pid:
+            report_progress("ready")
+            print("Waiting for KBE process %d to close..." % args.wait_pid,
+                  flush=True)
+            if not wait_for_pid(args.wait_pid):
+                die("KBE did not close in time")
 
         if app_is_running(install_dir):
             die("KBE is running. Close it and run the updater again.")

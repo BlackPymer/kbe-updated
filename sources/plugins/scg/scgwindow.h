@@ -103,6 +103,10 @@ protected:
     //! Track the pointer over the graph and the SCS editor.
     bool eventFilter(QObject *watched, QEvent *event);
 
+    //! Highlight the object referenced by a coordinate in the SCS editor.
+    void highlightSceneCoordinate(const QPointF &position);
+    void clearSceneCoordinateHighlight();
+
     //! @copydoc EditorInterface::toolBar
     QToolBar* toolBar();
     //! @copydoc EditorInterface::widgetsForDocks

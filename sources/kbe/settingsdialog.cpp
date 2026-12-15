@@ -69,6 +69,10 @@ void SettingsDialog::createGeneralTab()
     grid->setChecked(settings.value(Config::settingsGridVisible, true).toBool());
     form->addRow(QString(), grid);
 
+    QCheckBox *updates = new QCheckBox(tr("Notify me about new versions"), appearance);
+    updates->setChecked(!settings.value("/kbe/Updates/DontNotify", false).toBool());
+    form->addRow(QString(), updates);
+
     layout->addWidget(appearance);
 
     QGroupBox *identity = new QGroupBox(tr("Live sessions"), mGeneralTab);
@@ -112,6 +116,10 @@ void SettingsDialog::createGeneralTab()
         QSettings s;
         s.setValue(Config::settingsGridVisible, visible);
         emit gridVisibilityChanged(visible);
+    });
+    connect(updates, &QCheckBox::toggled, this, [](bool enabled) {
+        QSettings s;
+        s.setValue("/kbe/Updates/DontNotify", !enabled);
     });
 
     connect(name, &QLineEdit::textChanged, this, [](const QString &value) {

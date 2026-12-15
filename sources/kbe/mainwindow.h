@@ -31,6 +31,7 @@ class WelcomeWidget;
 class CollabServer;
 class CollabClient;
 class CollabDialog;
+class UpdateChecker;
 
 class MainWindow : public QMainWindow,
                    public EditorObserverInterface
@@ -174,6 +175,7 @@ private:
     CollabClient *mCollabClient;
     CollabDialog *mCollabDialog;
     EditorInterface *mCollabEditor;
+    UpdateChecker *mUpdateChecker;
 
     QLabel *mStatusTheme;
     QLabel *mStatusCollab;
@@ -187,6 +189,7 @@ private:
     void applyCollaborationCursors(const QVector<CollaborationCursor> &cursors,
                                    const QString &localName);
     void clearCollaborationCursors();
+    void checkForUpdates(bool manual = false);
 
 public slots:
     void onUpdateMenu();

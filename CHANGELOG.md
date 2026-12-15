@@ -1,6 +1,27 @@
 # Changelog — KBE Studio fork
 
-## Unreleased — live collaboration and SCS stability
+## 0.7.0 — cloud rooms, layout-safe SCS and in-app updates
+
+### Added
+
+* SCS comments now record the scene coordinates of every node
+  (`// kbe-node ... x= y= idtf_pos=`) and each generated statement gets an
+  inline `// kbe-coords ...` comment.  Coordinates are read back on import,
+  so ordinary SCS edits no longer move vertices to the default grid.
+* Placing the SCS cursor on a coordinate inside `// kbe-coords` highlights
+  the corresponding object on the canvas and the related token in the SCS
+  line, including statements that mention three or more objects.
+* Startup update check with a dialog offering to update, plus a
+  "Don't notify me about updates" checkbox and a Help → Check for updates
+  action.  The updater script accepts `--wait-pid`, `--progress-file` and
+  `--log-file` so the in-app update can download, install and restart KBE.
+* Cloud rooms backed by the separate `BlackPymer/kbe-server` Cloudflare
+  Worker + Durable Objects relay (`https://kbe-relay.g39palchevski.workers.dev`).
+  The Live dialog has **Join cloud room** with a live room list and a
+  **Local sessions** section for LAN/Tailscale/HTTP links; hosting can use
+  either the cloud relay or a direct local server.
+* Settings now expose the cloud relay URL and a "Notify me about new versions"
+  toggle.
 
 ### Fixed
 

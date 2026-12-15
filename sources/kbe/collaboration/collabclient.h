@@ -41,6 +41,10 @@ public:
     //! Called when the local document has been edited.
     void notifyLocalChange();
 
+    //! Publish the current document even if it equals the cached baseline.
+    //! Used by a cloud-room host to seed a freshly created room.
+    void publishCurrentState();
+
 signals:
     void connected();
     void disconnected();

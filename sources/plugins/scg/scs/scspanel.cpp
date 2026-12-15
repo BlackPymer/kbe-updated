@@ -17,6 +17,8 @@
 #include <QSyntaxHighlighter>
 #include <QTextCharFormat>
 #include <QTimer>
+#include <QTextEdit>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace {
@@ -208,6 +210,7 @@ SCgScsPanel::SCgScsPanel(QWidget *parent)
     , mStatus(0)
     , mTimer(0)
     , mHighlighter(0)
+    , mCoordinateHighlightActive(false)
 {
     setObjectName(QStringLiteral("ScsPanel"));
     setWindowTitle(tr("SCS code"));
@@ -262,6 +265,8 @@ SCgScsPanel::SCgScsPanel(QWidget *parent)
         emit textEdited(text);
     });
     connect(mEditor, &QPlainTextEdit::textChanged, this, &SCgScsPanel::onEditorChanged);
+    connect(mEditor, &QPlainTextEdit::cursorPositionChanged,
+            this, &SCgScsPanel::onCursorPositionChanged);
 }
 
 SCgScsPanel::~SCgScsPanel()
@@ -282,6 +287,9 @@ void SCgScsPanel::setText(const QString &text)
     const QSignalBlocker blocker(mEditor);
     mEditor->setPlainText(text);
     mLastMeaningfulText = normalizedScsText(text);
+    mCoordinateTokenText.clear();
+    mCoordinateTokens.clear();
+    clearCoordinateHighlight(false);
 }
 
 void SCgScsPanel::setError(const QString &error)
@@ -331,6 +339,142 @@ int SCgScsPanel::currentCursorPosition() const
 bool SCgScsPanel::editorHasFocus() const
 {
     return mEditor && mEditor->hasFocus();
+}
+
+void SCgScsPanel::clearCoordinateHighlight(bool notify)
+{
+    if (!mEditor)
+        return;
+    mEditor->setExtraSelections(QList<QTextEdit::ExtraSelection>());
+    if (mCoordinateHighlightActive && notify)
+        emit sceneCoordinateCleared();
+    mCoordinateHighlightActive = false;
+}
+
+void SCgScsPanel::onCursorPositionChanged()
+{
+    if (!mEditor)
+        return;
+
+    const QTextCursor cursor = mEditor->textCursor();
+    const QTextBlock block = cursor.block();
+    const QString line = block.text();
+    const int column = cursor.positionInBlock();
+    const QString marker = QStringLiteral("// kbe-coords ");
+    const int markerIndex = line.indexOf(marker);
+    const int start = markerIndex >= 0 ? markerIndex + marker.size() : -1;
+
+    QString coordinate;
+    if (start >= 0 && column >= start && column <= line.size())
+    {
+        int segStart = start;
+        while (segStart <= line.size())
+        {
+            int sep = line.indexOf(QLatin1Char(';'), segStart);
+            if (sep < 0)
+                sep = line.size();
+            if (column >= segStart && column <= sep)
+            {
+                coordinate = line.mid(segStart, sep - segStart).trimmed();
+                break;
+            }
+            if (sep >= line.size())
+                break;
+            segStart = sep + 1;
+        }
+    }
+
+    if (coordinate.isEmpty())
+    {
+        clearCoordinateHighlight(true);
+        return;
+    }
+
+    const QStringList xy = coordinate.split(QLatin1Char(','));
+    bool okX = false, okY = false;
+    const double x = xy.size() == 2 ? xy.at(0).trimmed().toDouble(&okX) : 0.0;
+    const double y = xy.size() == 2 ? xy.at(1).trimmed().toDouble(&okY) : 0.0;
+    if (!okX || !okY)
+    {
+        clearCoordinateHighlight(true);
+        return;
+    }
+
+    const QString key = QStringLiteral("%1,%2")
+            .arg(QString::number(x, 'g', 12), QString::number(y, 'g', 12));
+    const QString text = mEditor->toPlainText();
+    if (text != mCoordinateTokenText)
+    {
+        mCoordinateTokenText = text;
+        mCoordinateTokens.clear();
+        const QStringList lines = text.split(QLatin1Char('\n'));
+        for (const QString &rawLine : lines)
+        {
+            const QString trimmed = rawLine.trimmed();
+            if (!trimmed.startsWith(QLatin1String("// kbe-node ")) &&
+                !trimmed.startsWith(QLatin1String("// kbe-contour ")))
+                continue;
+            const QStringList tokens = trimmed.mid(2).split(
+                        QRegularExpression(QStringLiteral("\\s+")),
+                        QString::SkipEmptyParts);
+            if (tokens.size() < 2)
+                continue;
+            QString token = tokens.at(1);
+            if (tokens.at(0) == QLatin1String("kbe-node"))
+                token = QUrl::fromPercentEncoding(token.toUtf8());
+            QString xs, ys;
+            for (int i = 2; i < tokens.size(); ++i)
+            {
+                if (tokens.at(i).startsWith(QLatin1String("x=")))
+                    xs = tokens.at(i).mid(2);
+                else if (tokens.at(i).startsWith(QLatin1String("y=")))
+                    ys = tokens.at(i).mid(2);
+            }
+            if (!xs.isEmpty() && !ys.isEmpty())
+                mCoordinateTokens.insert(xs + QLatin1Char(',') + ys, token);
+        }
+    }
+
+    const QString token = mCoordinateTokens.value(key);
+    QList<QTextEdit::ExtraSelection> selections;
+    if (!token.isEmpty())
+    {
+        const QString statement = line.left(markerIndex);
+        const auto isWordChar = [](QChar c) {
+            return c.isLetterOrNumber() || c == QLatin1Char('_');
+        };
+        int found = -1;
+        int from = 0;
+        while (from <= statement.size())
+        {
+            const int pos = statement.indexOf(token, from);
+            if (pos < 0)
+                break;
+            const bool leftOk = pos == 0 || !isWordChar(statement.at(pos - 1));
+            const int after = pos + token.size();
+            const bool rightOk = after >= statement.size() || !isWordChar(statement.at(after));
+            if (leftOk && rightOk)
+            {
+                found = pos;
+                break;
+            }
+            from = pos + 1;
+        }
+        if (found >= 0)
+        {
+            QTextEdit::ExtraSelection selection;
+            selection.cursor = QTextCursor(mEditor->document());
+            selection.cursor.setPosition(block.position() + found);
+            selection.cursor.setPosition(block.position() + found + token.size(),
+                                         QTextCursor::KeepAnchor);
+            selection.format.setBackground(QColor(255, 196, 0, 150));
+            selection.format.setForeground(QColor("#101418"));
+            selections.append(selection);
+        }
+    }
+    mEditor->setExtraSelections(selections);
+    mCoordinateHighlightActive = true;
+    emit sceneCoordinateHovered(QPointF(x, y));
 }
 
 void SCgScsPanel::onEditorChanged()
