@@ -75,25 +75,27 @@ are turned into readable tokens such as `bank_account` (a numeric suffix is
 added on collisions).  These tokens are used everywhere, including contour
 membership and compound edge expressions, so vertex names stay recognisable.
 
-When the exact original identifier, UUID, type or content cannot be derived
-from the token alone, a compact metadata suffix is appended to that node's
-definition line together with its inline coordinate comment:
+The generated document starts with real SCS sentences and has no leading
+metadata block and no `kbe-node` comments.  Existing projects keep their
+original SCS identifiers: when a project already has a `.scs` sidecar, label
+to identifier pairs from `=> nrel_main_idtf: [label]` are reused, so
+`concept_bank_account` stays `concept_bank_account` instead of being replaced
+by an opaque generated name.  Every generated statement carries only an
+inline `// kbe-coords x,y;...` comment listing the coordinates of its vertices
+in textual order:
 
 ```text
-bank_account <- sc_node_class;; // kbe-coords 240,160 kbe-node uid=<uuid> idtf=bank%20account type=node%2Fconst%2Fperm%2Fgroup idtf_pos=0
+bank_account <- sc_node_class;; // kbe-coords 240,160
 apple -> pear;; // kbe-coords 240,260;480,220
 ```
 
-There is no leading block of metadata comments: the generated document starts
-with real SCS sentences.  Every generated statement carries an inline
-`// kbe-coords x,y;...` comment listing the coordinates of its vertices in
-textual order.  Both comments are ordinary SCS line comments ignored by OSTIS,
-so the file remains a valid SCS document.
-
-Coordinates are read back on import from the inline comments.  Editing any
-coordinate occurrence moves the corresponding vertex, and changing it back
-restores the exact original layout.  Legacy files with `// kbe-node ... x= y=`
-header comments are still understood.
+The inline comment is an ordinary SCS line comment ignored by OSTIS, so the
+file remains a valid SCS document.  Coordinates are read back on import from
+these comments.  Editing any coordinate occurrence moves the corresponding
+vertex, and changing it back restores the exact original layout.  Legacy
+project files whose sidecar starts with the old `// kbe-contours-managed` /
+`// kbe-node` metadata block are regenerated cleanly from the graph when
+opened, and legacy metadata comments are still accepted by the parser.
 
 In the SCS editor, moving the text cursor onto one coordinate pair inside a
 `// kbe-coords` comment highlights the matching vertex in the graph and

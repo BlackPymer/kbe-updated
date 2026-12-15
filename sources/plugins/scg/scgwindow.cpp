@@ -84,6 +84,19 @@ const int SCgWindow::mScaleChangeStep = 25;
 const qreal SCgWindow::minScale = 0.20;
 const qreal SCgWindow::maxScale = 9.99;
 
+namespace {
+
+bool isLegacyKbeScsText(const QString &text)
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed.contains(QLatin1String("// kbe-contours-managed")))
+        return true;
+    const QString firstLine = trimmed.section(QLatin1Char('\n'), 0, 0).trimmed();
+    return firstLine.startsWith(QLatin1String("// kbe-node "));
+}
+
+} // namespace
+
 SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     : QWidget(parent)
     , mView(0)
@@ -836,7 +849,7 @@ void SCgWindow::regenerateScsFromGraph()
         return;
 
     mUpdatingScs = true;
-    mScsPanel->setText(Scs::Converter::generate(mScene));
+    mScsPanel->setText(Scs::Converter::generate(mScene, mScsLabelTokens));
     mScsPanel->setStatus(tr("generated from the graph"));
     mUpdatingScs = false;
 }
@@ -855,7 +868,10 @@ void SCgWindow::onScsTextEdited(const QString &text)
 
     mUpdatingScs = true;
     QString error;
-    const bool applied = Scs::Converter::apply(mScene, document, &error);
+    const QHash<QString, QString> tokenMap =
+            Scs::Converter::tokenIdtfMap(mScene, mScsLabelTokens);
+    const bool applied = Scs::Converter::apply(mScene, document, &error,
+                                               tokenMap.isEmpty() ? 0 : &tokenMap);
     mUndoStack->clear();
     mUpdatingScs = false;
 
@@ -879,6 +895,11 @@ bool SCgWindow::loadScsSidecar(const QString &scsPath, bool applyToGraph)
 
     const QString text = QString::fromUtf8(file.readAll());
     mScsFilePath = scsPath;
+    mScsLabelTokens = Scs::Converter::labelTokensFromScs(text);
+    mScsTokenLabels.clear();
+    for (auto it = mScsLabelTokens.constBegin(); it != mScsLabelTokens.constEnd(); ++it)
+        if (!mScsTokenLabels.contains(it.value()))
+            mScsTokenLabels.insert(it.value(), it.key());
 
     if (applyToGraph)
     {
@@ -892,7 +913,10 @@ bool SCgWindow::loadScsSidecar(const QString &scsPath, bool applyToGraph)
 
         mUpdatingScs = true;
         QString error;
-        const bool applied = Scs::Converter::apply(mScene, document, &error);
+        const QHash<QString, QString> tokenMap =
+                Scs::Converter::tokenIdtfMap(mScene, mScsLabelTokens);
+        const bool applied = Scs::Converter::apply(mScene, document, &error,
+                                                   tokenMap.isEmpty() ? 0 : &tokenMap);
         mUndoStack->clear();
         mUpdatingScs = false;
         if (!applied)
@@ -915,7 +939,7 @@ bool SCgWindow::saveScsSidecar(const QString &scsPath)
 
     QString text = mScsPanel ? mScsPanel->text() : QString();
     if (text.trimmed().isEmpty() && mScene)
-        text = Scs::Converter::generate(mScene);
+        text = Scs::Converter::generate(mScene, mScsLabelTokens);
 
     QFile file(scsPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
@@ -954,19 +978,30 @@ bool SCgWindow::loadFromFile(const QString &fileName)
     mFileName = fileName;
     mScsFilePath = scsPath;
     setWindowTitle(mFileName + QStringLiteral("[*]"));
+    mScsLabelTokens.clear();
+    mScsTokenLabels.clear();
 
     const bool haveScs = QFile::exists(scsPath);
+    bool legacySidecar = false;
+    if (haveScs && ext == QLatin1String("gwf"))
+    {
+        QFile sidecar(scsPath);
+        if (sidecar.open(QIODevice::ReadOnly | QIODevice::Text))
+            legacySidecar = isLegacyKbeScsText(QString::fromUtf8(sidecar.readAll()));
+    }
     bool scsLoaded = false;
-    if (haveScs)
+    if (haveScs && !legacySidecar)
         scsLoaded = loadScsSidecar(scsPath, ext == QLatin1String("scs"));
 
-    if (!haveScs)
+    if (!haveScs || legacySidecar)
     {
         regenerateScsFromGraph();
         if (ext == QLatin1String("gwf"))
         {
             mScsDirty = true;
-            mScsPanel->setStatus(tr("generated from the graph; Save creates the sidecar"));
+            mScsPanel->setStatus(legacySidecar
+                ? tr("legacy KBE metadata regenerated from the graph; Save updates the sidecar")
+                : tr("generated from the graph; Save creates the sidecar"));
         }
     }
     else if (!scsLoaded && ext == QLatin1String("gwf"))

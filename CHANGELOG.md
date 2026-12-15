@@ -4,13 +4,15 @@
 
 ### Added
 
-* Every generated SCS sentence now carries an inline `// kbe-coords ...`
+* Every generated SCS sentence now carries only an inline `// kbe-coords ...`
   comment with its vertex coordinates; coordinates are read back on import,
   so ordinary SCS edits (including edit-and-revert) keep the exact layout.
-  There is no leading block of metadata comments: extra node metadata is
-  attached inline only when needed.  Named vertices keep readable tokens
-  instead of opaque `kbe_node_*` ids, contours stay readable, and compound
-  edges are emitted once (using `@alias` for shared inner edges).
+  Leading `// kbe-contours-managed` / `// kbe-node` metadata blocks are gone,
+  and opening a project with a legacy metadata sidecar regenerates it cleanly.
+  Named vertices keep readable tokens (and existing `.scs` projects preserve
+  original identifiers such as `concept_bank_account` via `nrel_main_idtf`
+  labels) instead of opaque `kbe_node_*` ids; contours stay readable and
+  compound edges are emitted once (using `@alias` for shared inner edges).
 * Placing the SCS cursor on a coordinate inside `// kbe-coords` highlights
   the corresponding object on the canvas and the related token in the SCS
   line, including statements that mention three or more objects.

@@ -113,6 +113,10 @@ public:
 
     /*! Generate SCS text for the graph. */
     static QString generate(SCgScene *scene);
+    /*! Generate using preferred readable tokens (label -> token) from an
+     *  existing project so original identifiers survive regeneration. */
+    static QString generate(SCgScene *scene,
+                            const QHash<QString, QString> &labelTokens);
 
     /*! Merge a parsed document into an existing scene.
      *
@@ -121,7 +125,16 @@ public:
      * that cannot be represented in SCS (contours, buses) are left intact.
      */
     static bool apply(SCgScene *scene, const Document &document,
-                      QString *error = 0);
+                      QString *error = 0,
+                      const QHash<QString, QString> *tokenToIdtf = 0);
+
+    /*! Extract label -> SCS identifier pairs from existing SCS text
+     *  (`token => nrel_main_idtf: [label];;`). */
+    static QHash<QString, QString> labelTokensFromScs(const QString &text);
+
+    /*! Return generated SCS token -> graph identifier map for scene. */
+    static QHash<QString, QString> tokenIdtfMap(
+            SCgScene *scene, const QHash<QString, QString> &labelTokens);
 
     /*! Map an SCS type keynode (sc_node_class, ...) to an SCg type alias. */
     static QString keynodeToTypeAlias(const QString &keynode);

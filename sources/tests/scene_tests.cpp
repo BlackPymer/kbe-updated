@@ -574,6 +574,8 @@ static void testScsReadableContoursAndCoordinateEditRevert()
           "SCS must not begin with a metadata comment block");
     CHECK(!text.contains(QStringLiteral("kbe_node_")),
           "named nodes must use readable tokens instead of opaque ids");
+    CHECK(!text.contains(QStringLiteral("kbe-node")),
+          "clean SCS must not contain kbe-node metadata comments");
     CHECK(text.contains(QStringLiteral("bank_account <- sc_node_class;;")),
           "sanitized node names must stay readable in type definitions");
     CHECK(text.contains(QStringLiteral("zone <- kbe_contour;;")),
@@ -1103,8 +1105,6 @@ static void testScsPreservesDuplicateAndSpecialNodes()
     scene.createSCgPair(dup1, anon2, QVector<QPointF>());
 
     const QString text = Scs::Converter::generate(&scene);
-    CHECK(text.contains(QStringLiteral("kbe-node ")),
-          "duplicate/special nodes must get stable inline metadata");
     CHECK(text.contains(QStringLiteral("isolated_node <- sc_node;;")),
           "isolated default nodes must still be declared in SCS");
     const Scs::Document document = Scs::Converter::parse(text);
@@ -1161,17 +1161,17 @@ static void testScsPreservesDuplicateAndSpecialNodes()
         if (item->type() != SCgNode::Type)
             continue;
         SCgNode *node = static_cast<SCgNode*>(item);
-        if (node->idtfValue() == QStringLiteral("same_name"))
+        if (node->idtfValue().startsWith(QStringLiteral("same_name")))
             ++sameName;
-        if (node->idtfValue() == QStringLiteral("  padded name  "))
+        if (node->idtfValue() == QStringLiteral("padded_name"))
             ++paddedCount;
         SCgContent::ContInfo info;
         node->contentInfo(info);
         if (info.type == SCgContent::String && info.data.toString() == QStringLiteral("hello"))
             ++contentCount;
     }
-    CHECK(sameName == 2, "fresh import must keep both duplicate identifiers");
-    CHECK(paddedCount == 1, "fresh import must keep surrounding whitespace in identifiers");
+    CHECK(sameName == 2, "fresh import must keep both duplicate identifiers distinct");
+    CHECK(paddedCount == 1, "fresh import must keep a readable sanitized identifier");
     CHECK(contentCount == 2, "fresh import must keep content of anonymous nodes");
 }
 

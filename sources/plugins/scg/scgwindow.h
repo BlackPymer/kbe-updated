@@ -199,6 +199,9 @@ private:
     bool mUpdatingScs;
     //! SCS text changed and has not been written yet
     bool mScsDirty;
+    //! Original SCS identifiers preserved across regeneration.
+    QHash<QString, QString> mScsLabelTokens;
+    QHash<QString, QString> mScsTokenLabels;
 
     //! Last local pointer position (scene / SCS text coordinates).
     bool mLocalCursorVisible;

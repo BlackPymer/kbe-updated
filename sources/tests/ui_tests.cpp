@@ -643,8 +643,8 @@ static void testScsEditPreservesDuplicateLayout()
         return;
 
     const QString base = editor->toPlainText();
-    CHECK(base.contains("kbe-node"),
-          "SCS text for duplicate identifiers must carry node metadata");
+    CHECK(!base.contains("kbe-node") && base.contains("same_name_2"),
+          "SCS text for duplicate identifiers must use readable unique tokens");
     editor->setPlainText(base + QStringLiteral("new_node -> same_name;;\n"));
     QTest::qWait(700);
 
