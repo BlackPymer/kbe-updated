@@ -45,8 +45,12 @@
 
 * Editing SCS code no longer scatters or merges vertices: duplicate
   identifiers, unnamed/content nodes, padded or punctuated identifiers keep
-  their UUIDs, positions, type and content via `kbe-node` metadata.  Isolated
-  default nodes are emitted as `sc_node` so they are not dropped.
+  their UUIDs, positions, type and content.  Isolated default nodes are
+  emitted as `sc_node` so they are not dropped.
+* Arrows attached to buses or using legacy `.../orient/membership` pair
+  types are now matched by normalized arrow operation, so editing a
+  coordinate in the SCS no longer recreates them as straight lines from the
+  owner node.  Their bus attachment and full geometry survive apply/revert.
 * Changing a node or arrow in a live session no longer crashes:
   collaboration snapshots are deferred while the mouse is held, during
   drawing, while a modal dialog or context menu is open, and while an SCS

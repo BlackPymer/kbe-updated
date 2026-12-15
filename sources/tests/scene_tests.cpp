@@ -543,6 +543,62 @@ static void testScsTripleCoordinateComments()
     CHECK(foundThree, "a line with three objects must list three coordinate pairs");
 }
 
+static void testScsPreservesLegacyMembershipPairOnBus()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+
+    SCgNode *owner = scene.createSCgNode(QPointF(80, 120));
+    owner->setIdtfValue("bus_owner");
+    SCgNode *target = scene.createSCgNode(QPointF(360, 120));
+    target->setIdtfValue("bus_target");
+    QVector<QPointF> busPoints;
+    busPoints << QPointF(80, 100) << QPointF(80, 320);
+    SCgBus *bus = scene.createSCgBus(busPoints, owner);
+    SCgPair *pair = scene.createSCgPair(bus, target, QVector<QPointF>());
+    pair->setTypeAlias(QStringLiteral("pair/const/pos/perm/orient/membership"));
+    pair->setBeginDot(0.25f);
+    pair->positionChanged();
+    const QUuid pairUid = pair->uid();
+    const QVector<QPointF> beforePoints = pair->scenePoints();
+    CHECK(beforePoints.size() >= 2, "bus arrow must have geometry");
+
+    const QString text = Scs::Converter::generate(&scene);
+    CHECK(text.contains(QStringLiteral("kbe-arrow ")),
+          "bus arrow must carry inline geometry");
+    const Scs::Document document = Scs::Converter::parse(text);
+    CHECK(document.errors.isEmpty(), "bus arrow SCS must parse");
+
+    QString error;
+    CHECK(Scs::Converter::apply(&scene, document, &error),
+          qPrintable(QString("bus arrow re-apply failed: %1").arg(error)));
+
+    int pairs = 0;
+    SCgPair *restored = 0;
+    for (QGraphicsItem *item : scene.items())
+        if (item->type() == SCgPair::Type)
+        {
+            ++pairs;
+            if (static_cast<SCgPair*>(item)->uid() == pairUid)
+                restored = static_cast<SCgPair*>(item);
+        }
+    CHECK(pairs == 1, "re-applying SCS must not duplicate the bus arrow");
+    CHECK(restored != 0, "legacy membership arrow must be reused by identity");
+    if (restored)
+    {
+        CHECK(restored->beginObject() == bus,
+              "bus arrow must stay attached to its bus after SCS apply");
+        CHECK(restored->typeAlias() == QStringLiteral("pair/const/pos/perm/orient/membership"),
+              "legacy membership arrow type alias must be preserved");
+        const QVector<QPointF> afterPoints = restored->scenePoints();
+        CHECK(afterPoints.size() == beforePoints.size(),
+              "bus arrow geometry point count must be preserved");
+        for (int i = 0; i < qMin(afterPoints.size(), beforePoints.size()); ++i)
+            CHECK(pointsClose(afterPoints.at(i), beforePoints.at(i), 1.0),
+                  "bus arrow geometry must not collapse to node centers");
+    }
+}
+
 static void testScsArrowGeometryComments()
 {
     QUndoStack undo;
@@ -1338,6 +1394,7 @@ int main(int argc, char *argv[])
     testNestedContourGeometryRepairsParenting();
     testScsTripleCoordinateComments();
     testScsArrowGeometryComments();
+    testScsPreservesLegacyMembershipPairOnBus();
     testScsReadableContoursAndCoordinateEditRevert();
     testScsEdgeKindsAndSuffixes();
     testArrowToEdgeUsesMiddle();

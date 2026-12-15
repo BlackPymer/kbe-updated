@@ -2587,7 +2587,7 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error,
         const QString signature = QStringLiteral("%1|%2|%3")
                 .arg(reinterpret_cast<quintptr>(begin))
                 .arg(reinterpret_cast<quintptr>(end))
-                .arg(pair->typeAlias());
+                .arg(pairOpForType(pair->typeAlias()).op);
         oldPairsBySignature[signature].append(pair);
     }
 
@@ -2624,7 +2624,7 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error,
         const QString signature = QStringLiteral("%1|%2|%3")
                 .arg(reinterpret_cast<quintptr>(begin))
                 .arg(reinterpret_cast<quintptr>(end))
-                .arg(spec.typeAlias);
+                .arg(pairOpForType(spec.typeAlias).op);
         SCgPair *pair = 0;
         bool created = false;
         if (oldPairsBySignature.contains(signature) &&
@@ -2640,7 +2640,9 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error,
                 QVector<QPointF>() << begin->scenePos() << end->scenePos());
             created = true;
         }
-        pair->setTypeAlias(spec.typeAlias);
+        if (created ||
+            pairOpForType(pair->typeAlias()).op != pairOpForType(spec.typeAlias).op)
+            pair->setTypeAlias(spec.typeAlias);
         if (created)
         {
             const auto middleDot = [](SCgObject *object) -> float {
@@ -2808,21 +2810,12 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error,
         }
     }
 
-    // Restore arrow geometry (bend points and attachment dots) from inline
-    // kbe-arrow / kbe-arrows comments after node positions are in place.
+    QHash<SCgPair*, QVector<QPointF>> targetGeometry;
     for (const PairSpec &spec : document.pairs)
     {
         SCgPair *pair = pairsByKey.value(spec.key, 0);
-        if (!pair || pair->isDead())
-            continue;
-        if (spec.hasBeginDot)
-            pair->setBeginDot(spec.beginDot);
-        if (spec.hasEndDot)
-            pair->setEndDot(spec.endDot);
-        if (spec.hasArrowPoints && spec.arrowPoints.size() >= 2)
-            pair->setPoints(spec.arrowPoints);
-        else if (spec.hasBeginDot || spec.hasEndDot)
-            pair->positionChanged();
+        if (pair && spec.hasArrowPoints && spec.arrowPoints.size() >= 2)
+            targetGeometry.insert(pair, spec.arrowPoints);
     }
 
     // Contour membership in SCS lists nodes and nested contours; pairs are
@@ -2850,7 +2843,9 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error,
             SCgPair *pair = static_cast<SCgPair*>(item);
             if (pair->isDead())
                 continue;
-            QVector<QPointF> geometry = pair->scenePoints();
+            QVector<QPointF> geometry = targetGeometry.value(pair);
+            if (geometry.isEmpty())
+                geometry = pair->scenePoints();
             if (geometry.isEmpty())
                 geometry.append(pair->scenePos());
             SCgContour *best = 0;
@@ -2880,6 +2875,24 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error,
             if (best)
                 pair->setParentItem(best);
         }
+    }
+
+    // Restore arrow geometry in scene coordinates after contour parenting, so
+    // setPoints() maps points through the final parent transform and attached
+    // arrows on buses/edges keep their dots.
+    for (const PairSpec &spec : document.pairs)
+    {
+        SCgPair *pair = pairsByKey.value(spec.key, 0);
+        if (!pair || pair->isDead())
+            continue;
+        if (spec.hasBeginDot)
+            pair->setBeginDot(spec.beginDot);
+        if (spec.hasEndDot)
+            pair->setEndDot(spec.endDot);
+        if (spec.hasArrowPoints && spec.arrowPoints.size() >= 2)
+            pair->setPoints(spec.arrowPoints);
+        else if (spec.hasBeginDot || spec.hasEndDot)
+            pair->positionChanged();
     }
 
     scene->update();
