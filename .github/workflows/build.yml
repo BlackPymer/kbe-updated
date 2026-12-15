@@ -183,10 +183,21 @@ jobs:
               [ -f "$DIST/$dll" ] || cp "$MINGW_PREFIX/bin/$dll" "$DIST/" 2>/dev/null || true
           done
 
-          # windeployqt does not deploy the Qt TLS backend plugins.  Without
-          # them QSslSocket reports "TLS initialization failed" and KBE Cloud
-          # cannot connect.  Copy all TLS backends and the OpenSSL runtime
-          # DLLs that the OpenSSL backend loads dynamically.
+          # Qt 5 loads OpenSSL at runtime with LoadLibrary, so neither
+          # windeployqt nor ntldd sees it.  Without these DLLs QSslSocket
+          # reports "TLS initialization failed" and KBE Cloud cannot
+          # connect on machines without MSYS2 installed.
+          shopt -s nullglob
+          ssl_dlls=("$MINGW_PREFIX"/bin/libssl*.dll "$MINGW_PREFIX"/bin/libcrypto*.dll)
+          shopt -u nullglob
+          if [ "${#ssl_dlls[@]}" -gt 0 ]; then
+              cp "${ssl_dlls[@]}" "$DIST/"
+              printf 'Packaged OpenSSL runtime: %s\n' "${ssl_dlls[@]##*/}"
+          else
+              echo "No OpenSSL runtime DLLs found in $MINGW_PREFIX/bin" >&2
+              exit 1
+          fi
+          # Optional TLS backend plugins (Qt 6 style layouts); harmless on Qt 5.
           for tls_dir in "$MINGW_PREFIX/share/qt5/plugins/tls" \
                          "$MINGW_PREFIX/lib/qt5/plugins/tls"; do
               if [ -d "$tls_dir" ]; then
@@ -194,18 +205,6 @@ jobs:
                   cp "$tls_dir/"*.dll "$DIST/tls/"
               fi
           done
-          shopt -s nullglob
-          ssl_dlls=("$MINGW_PREFIX"/bin/libssl-*.dll "$MINGW_PREFIX"/bin/libcrypto-*.dll)
-          shopt -u nullglob
-          if [ "${#ssl_dlls[@]}" -gt 0 ]; then
-              cp "${ssl_dlls[@]}" "$DIST/"
-          fi
-          if ! find "$DIST/tls" -maxdepth 1 -iname '*.dll' 2>/dev/null | grep -q .; then
-              echo "Missing deployed Qt TLS backend plugin" >&2
-              exit 1
-          fi
-          ls -l "$DIST/tls"
-          ls -l "$DIST"/libssl-*.dll "$DIST"/libcrypto-*.dll 2>/dev/null || true
 
           # windeployqt copies Qt DLLs but not their MinGW/third-party
           # dependencies.  Pull in the full transitive closure so the zip

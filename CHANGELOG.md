@@ -11,8 +11,8 @@
 * Placing the SCS cursor on a coordinate inside `// kbe-coords` highlights
   the corresponding object on the canvas and the related token in the SCS
   line, including statements that mention three or more objects.
-* Windows portable builds now ship the Qt TLS backend plugins and OpenSSL
-  runtime, fixing `TLS initialization failed` when joining KBE Cloud rooms.
+* Windows portable builds now ship the OpenSSL runtime DLLs required by Qt 5,
+  fixing `TLS initialization failed` when joining KBE Cloud rooms.
 * Startup update check with a dialog offering to update, plus a
   "Don't notify me about updates" checkbox and a Help → Check for updates
   action.  The updater script accepts `--wait-pid`, `--progress-file` and
