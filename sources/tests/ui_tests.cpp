@@ -373,6 +373,70 @@ static void testScsCoordinateHighlight()
               "the highlighted code token must match the coordinate object");
 }
 
+static void testScsArrowCoordinateHighlight()
+{
+    SCgWindow window("scs-arrow-highlight");
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(1100, 720);
+    window.show();
+    SCgScene *scene = window.findChild<SCgScene*>();
+    SCgScsPanel *panel = window.findChild<SCgScsPanel*>();
+    CHECK(scene && panel, "arrow highlight needs scene and SCS panel");
+    if (!scene || !panel)
+        return;
+
+    SCgNode *a = scene->createSCgNode(QPointF(100, 100));
+    a->setIdtfValue("ha");
+    SCgNode *b = scene->createSCgNode(QPointF(400, 100));
+    b->setIdtfValue("hb");
+    QVector<QPointF> bent;
+    bent << QPointF(100, 100) << QPointF(250, 40) << QPointF(400, 100);
+    SCgPair *pair = scene->createSCgPair(a, b, bent);
+    pair->setPoints(bent);
+
+    const QString text = Scs::Converter::generate(scene);
+    panel->setText(text);
+    QPlainTextEdit *editor = panel->findChild<QPlainTextEdit*>("scsEditor");
+    CHECK(editor != 0, "SCS editor must exist");
+    if (!editor)
+        return;
+
+    int targetPosition = -1;
+    for (QTextBlock block = editor->document()->begin();
+         block.isValid(); block = block.next())
+    {
+        const QString line = block.text();
+        const int marker = line.indexOf(QStringLiteral("kbe-arrow "));
+        if (marker < 0)
+            continue;
+        const int firstPoint = marker + QStringLiteral("kbe-arrow ").size() + 2;
+        targetPosition = block.position() + firstPoint;
+        break;
+    }
+    CHECK(targetPosition >= 0, "arrow line must contain kbe-arrow comment");
+    if (targetPosition < 0)
+        return;
+
+    QTextCursor cursor(editor->document());
+    cursor.setPosition(targetPosition);
+    editor->setTextCursor(cursor);
+    QTest::qWait(80);
+
+    QGraphicsItem *selected = scene->selectedItems().isEmpty()
+            ? 0 : scene->selectedItems().first();
+    CHECK(selected != 0 && selected->type() == SCgPair::Type,
+          "hovering arrow coordinates must highlight the arrow on the canvas");
+    if (selected && selected->type() == SCgPair::Type)
+        CHECK(selected == pair, "highlighted arrow must be the one from the comment");
+
+    QTextCursor codeCursor(editor->document());
+    codeCursor.setPosition(0);
+    editor->setTextCursor(codeCursor);
+    QTest::qWait(50);
+    CHECK(scene->selectedItems().isEmpty(),
+          "leaving arrow coordinates must clear the canvas highlight");
+}
+
 static void testSelectedIdentifierUsesSelectedColor()
 {
     const QPalette oldPalette = QApplication::palette();
@@ -824,6 +888,7 @@ int main(int argc, char *argv[])
 
     testSelectedIdentifierUsesSelectedColor();
     testScsCoordinateHighlight();
+    testScsArrowCoordinateHighlight();
     testRemoteCursorAnimation();
     testScsBlankLineDoesNotReapply();
     testGridAlignmentKeepsCanvasGrid();

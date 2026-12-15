@@ -180,6 +180,8 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
             this, &SCgWindow::onScsTextEdited);
     connect(mScsPanel, &SCgScsPanel::sceneCoordinateHovered,
             this, &SCgWindow::highlightSceneCoordinate);
+    connect(mScsPanel, &SCgScsPanel::sceneArrowHovered,
+            this, &SCgWindow::highlightSceneArrow);
     connect(mScsPanel, &SCgScsPanel::sceneCoordinateCleared,
             this, &SCgWindow::clearSceneCoordinateHighlight);
     mView->viewport()->installEventFilter(this);
@@ -573,6 +575,39 @@ void SCgWindow::highlightSceneCoordinate(const QPointF &position)
     }
     mScene->clearSelection();
     if (best)
+    {
+        best->setSelected(true);
+        mView->ensureVisible(best, 80, 80);
+    }
+}
+
+void SCgWindow::highlightSceneArrow(const QVector<QPointF> &points)
+{
+    if (!mScene || !mView || points.size() < 2)
+        return;
+    SCgPair *best = 0;
+    qreal bestError = 1e9;
+    for (QGraphicsItem *item : mScene->items())
+    {
+        if (!item || item->type() != SCgPair::Type)
+            continue;
+        SCgPair *pair = static_cast<SCgPair*>(item);
+        if (pair->isDead())
+            continue;
+        const QVector<QPointF> scene = pair->scenePoints();
+        if (scene.size() != points.size())
+            continue;
+        qreal error = 0.0;
+        for (int i = 0; i < points.size(); ++i)
+            error += QLineF(scene.at(i), points.at(i)).length();
+        if (error < bestError)
+        {
+            bestError = error;
+            best = pair;
+        }
+    }
+    mScene->clearSelection();
+    if (best && bestError <= qMax(1.0, points.size() * 0.75))
     {
         best->setSelected(true);
         mView->ensureVisible(best, 80, 80);

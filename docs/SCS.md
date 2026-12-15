@@ -97,10 +97,25 @@ project files whose sidecar starts with the old `// kbe-contours-managed` /
 `// kbe-node` metadata block are regenerated cleanly from the graph when
 opened, and legacy metadata comments are still accepted by the parser.
 
-In the SCS editor, moving the text cursor onto one coordinate pair inside a
-`// kbe-coords` comment highlights the matching vertex in the graph and
-highlights the corresponding token in the statement line (statements can
-mention three or more objects, e.g. an edge with an attribute).
+Arrow geometry is written at the end of the same inline comment.  A single
+arrow on a line uses `kbe-arrow` with its full polyline (start, every bend,
+end); lines with nested/compound arrows use `kbe-arrows` with geometries
+separated by `|`.  Arrows attached to another arrow or bus also store their
+attachment fraction (`bdot`/`edot`):
+
+```text
+a -> b;; // kbe-coords 100,100;400,100 kbe-arrow 100,100;400,100
+a -> b;; // kbe-coords 100,100;400,100 kbe-arrow 100,100;220,40;300,150;400,100
+c -> (a -> b);; // kbe-coords 250,300;100,100;400,100 kbe-arrows 100,100;220,40;400,100 | 250,300;250,100 edots=0,0.5
+```
+
+Editing bend coordinates in `kbe-arrow`/`kbe-arrows` moves the arrow; reverting
+the edit restores the exact shape.  Moving the text cursor onto a vertex
+coordinate inside `// kbe-coords` highlights the matching vertex in the graph
+and the corresponding token in the line.  Moving it onto an arrow coordinate
+inside `kbe-arrow` / `kbe-arrows` selects and reveals the matching arrow on
+the canvas (statements can mention three or more objects, e.g. an edge with an
+attribute).
 
 ## Contours
 

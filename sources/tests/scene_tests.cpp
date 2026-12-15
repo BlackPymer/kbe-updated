@@ -543,6 +543,133 @@ static void testScsTripleCoordinateComments()
     CHECK(foundThree, "a line with three objects must list three coordinate pairs");
 }
 
+static void testScsArrowGeometryComments()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+
+    SCgNode *a = scene.createSCgNode(QPointF(100, 100));
+    a->setIdtfValue("arrow_a");
+    SCgNode *b = scene.createSCgNode(QPointF(400, 100));
+    b->setIdtfValue("arrow_b");
+    SCgNode *c = scene.createSCgNode(QPointF(250, 300));
+    c->setIdtfValue("arrow_c");
+
+    QVector<QPointF> bent;
+    bent << QPointF(100, 100) << QPointF(220, 40)
+         << QPointF(320, 160) << QPointF(400, 100);
+    SCgPair *ab = scene.createSCgPair(a, b, bent);
+    ab->setPoints(bent);
+    SCgPair *arrowToEdge = scene.createSCgPair(c, ab, QVector<QPointF>());
+    arrowToEdge->setEndDot(0.5f);
+    arrowToEdge->positionChanged();
+    const QVector<QPointF> expectedAb = ab->scenePoints();
+    CHECK(expectedAb.size() == 4 and
+          pointsClose(expectedAb.at(1), QPointF(220, 40), 1.0),
+          "bent arrow must keep its interior bend points");
+
+    const QString text = Scs::Converter::generate(&scene);
+    QStringList expectedTokens;
+    for (const QPointF &pt : expectedAb)
+        expectedTokens << QStringLiteral("%1,%2")
+                .arg(QString::number(pt.x(), 'g', 12),
+                     QString::number(pt.y(), 'g', 12));
+    CHECK(text.contains(QStringLiteral("kbe-arrows ") +
+                        expectedTokens.join(QLatin1Char(';'))),
+          "bent arrow must carry its full polyline in kbe-arrows comment");
+    CHECK(text.contains(QStringLiteral("edots=")),
+          "arrow attached to another arrow must include attachment dots");
+
+    const Scs::Document document = Scs::Converter::parse(text);
+    CHECK(document.errors.isEmpty(), "SCS with arrow geometry must parse");
+    bool geometryFound = false;
+    bool dotsFound = false;
+    for (const Scs::PairSpec &pair : document.pairs)
+    {
+        if (!pair.hasArrowPoints)
+            continue;
+        if (pair.arrowPoints.size() == expectedAb.size())
+        {
+            bool same = true;
+            for (int i = 0; i < expectedAb.size(); ++i)
+                if (!pointsClose(pair.arrowPoints.at(i), expectedAb.at(i), 0.01))
+                    same = false;
+            if (same)
+                geometryFound = true;
+        }
+        if (pair.hasEndDot && qAbs(pair.endDot - 0.5f) < 0.001f)
+            dotsFound = true;
+    }
+    CHECK(geometryFound, "parser must read bent arrow points from kbe-arrow comment");
+    CHECK(dotsFound, "parser must read arrow attachment dot from kbe-arrows comment");
+
+    QUndoStack undo2;
+    SCgScene fresh(&undo2);
+    QString error;
+    CHECK(Scs::Converter::apply(&fresh, document, &error),
+          qPrintable(QString("arrow geometry SCS apply failed: %1").arg(error)));
+    SCgNode *freshA = findNodeByIdtf(fresh, "arrow_a");
+    SCgNode *freshB = findNodeByIdtf(fresh, "arrow_b");
+    SCgPair *freshPair = 0;
+    for (QGraphicsItem *item : fresh.items())
+        if (item->type() == SCgPair::Type &&
+            static_cast<SCgPair*>(item)->beginObject() == freshA &&
+            static_cast<SCgPair*>(item)->endObject() == freshB)
+            freshPair = static_cast<SCgPair*>(item);
+    CHECK(freshA && freshB && freshPair,
+          "fresh import must restore arrow endpoints");
+    if (freshPair)
+    {
+        const QVector<QPointF> scenePoints = freshPair->scenePoints();
+        CHECK(scenePoints.size() == expectedAb.size(),
+              "fresh import must keep all arrow bend points");
+        for (int i = 0; i < qMin(scenePoints.size(), expectedAb.size()); ++i)
+            CHECK(pointsClose(scenePoints.at(i), expectedAb.at(i), 1.0),
+                  "fresh import must restore arrow point coordinates");
+    }
+
+    // Editing a bend coordinate in the comment and reverting it must move the
+    // arrow and then restore the exact shape.
+    QString edited = text;
+    const int bendPos = edited.indexOf(QStringLiteral("220,40"));
+    CHECK(bendPos >= 0, "bent arrow comment must be editable");
+    if (bendPos >= 0)
+    {
+        edited.replace(bendPos, QStringLiteral("220,40").size(),
+                       QStringLiteral("220,90"));
+        const Scs::Document editedDoc = Scs::Converter::parse(edited);
+        CHECK(Scs::Converter::apply(&scene, editedDoc, &error),
+              qPrintable(QString("edited arrow apply failed: %1").arg(error)));
+        QVector<QPointF> afterEdit;
+        for (QGraphicsItem *item : scene.items())
+            if (item->type() == SCgPair::Type)
+            {
+                SCgPair *pair = static_cast<SCgPair*>(item);
+                if (pair->beginObject() == a && pair->endObject() == b)
+                    afterEdit = pair->scenePoints();
+            }
+        CHECK(afterEdit.size() >= 3 && pointsClose(afterEdit.at(1), QPointF(220, 90), 1.0),
+              "editing a kbe-arrow bend coordinate must move the arrow bend");
+
+        const Scs::Document originalDoc = Scs::Converter::parse(text);
+        CHECK(Scs::Converter::apply(&scene, originalDoc, &error),
+              qPrintable(QString("reverted arrow apply failed: %1").arg(error)));
+        QVector<QPointF> afterRevert;
+        for (QGraphicsItem *item : scene.items())
+            if (item->type() == SCgPair::Type)
+            {
+                SCgPair *pair = static_cast<SCgPair*>(item);
+                if (pair->beginObject() == a && pair->endObject() == b)
+                    afterRevert = pair->scenePoints();
+            }
+        CHECK(afterRevert.size() == expectedAb.size(),
+              "reverting arrow coordinate must restore bend point count");
+        for (int i = 0; i < qMin(afterRevert.size(), expectedAb.size()); ++i)
+            CHECK(pointsClose(afterRevert.at(i), expectedAb.at(i), 1.0),
+                  "reverting arrow coordinate must restore exact bend positions");
+    }
+}
+
 static void testScsReadableContoursAndCoordinateEditRevert()
 {
     QUndoStack undo;
@@ -1210,6 +1337,7 @@ int main(int argc, char *argv[])
     testScsBlankLinesKeepLayout();
     testNestedContourGeometryRepairsParenting();
     testScsTripleCoordinateComments();
+    testScsArrowGeometryComments();
     testScsReadableContoursAndCoordinateEditRevert();
     testScsEdgeKindsAndSuffixes();
     testArrowToEdgeUsesMiddle();

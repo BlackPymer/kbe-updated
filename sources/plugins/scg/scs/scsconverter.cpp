@@ -532,6 +532,21 @@ struct LineCoordinate
     QVector<QPointF> coordinates;
 };
 
+struct ArrowGeometry
+{
+    QVector<QPointF> points;
+    bool hasBeginDot = false;
+    bool hasEndDot = false;
+    float beginDot = 0.0f;
+    float endDot = 0.0f;
+};
+
+struct LineArrows
+{
+    QString code;
+    QVector<ArrowGeometry> arrows;
+};
+
 class Parser
 {
 public:
@@ -541,6 +556,7 @@ public:
         parseText(stripComments(text));
         normalizeContours();
         resolveCoordinateComments();
+        resolveArrowComments();
     }
 
     Document document() const { return mDocument; }
@@ -550,6 +566,7 @@ private:
     QHash<QString, Element> mAliases;
     QHash<QString, NodeMeta> mNodeMeta;
     QVector<LineCoordinate> mLineCoordinates;
+    QVector<LineArrows> mLineArrows;
     int mAnon;
     int mPairCounter;
 
@@ -724,6 +741,106 @@ private:
         }
     }
 
+    static QVector<QPointF> parsePointList(const QString &value)
+    {
+        QVector<QPointF> points;
+        const QStringList pairs = value.split(QLatin1Char(';'), QString::SkipEmptyParts);
+        for (const QString &pair : pairs)
+        {
+            const QStringList xy = pair.split(QLatin1Char(','));
+            if (xy.size() == 2)
+                points.append(QPointF(xy.at(0).toDouble(), xy.at(1).toDouble()));
+        }
+        return points;
+    }
+
+    void parseArrowMetaLine(const QString &comment, const QString &code)
+    {
+        const bool plural = comment.contains(QLatin1String("kbe-arrows "));
+        const QString marker = plural ? QStringLiteral("kbe-arrows ")
+                                      : QStringLiteral("kbe-arrow ");
+        const int pos = comment.indexOf(marker);
+        if (pos < 0)
+            return;
+        const QString rest = comment.mid(pos + marker.size()).trimmed();
+        if (rest.isEmpty())
+            return;
+        QVector<ArrowGeometry> arrows;
+        if (!plural)
+        {
+            const QStringList fields = rest.split(QRegExp(QStringLiteral("\\s+")),
+                                                  QString::SkipEmptyParts);
+            if (fields.isEmpty())
+                return;
+            ArrowGeometry geometry;
+            geometry.points = parsePointList(fields.first());
+            for (int i = 1; i < fields.size(); ++i)
+            {
+                if (fields.at(i).startsWith(QLatin1String("bdot=")))
+                {
+                    bool ok = false;
+                    const float value = fields.at(i).mid(5).toFloat(&ok);
+                    if (ok) { geometry.hasBeginDot = true; geometry.beginDot = value; }
+                }
+                else if (fields.at(i).startsWith(QLatin1String("edot=")))
+                {
+                    bool ok = false;
+                    const float value = fields.at(i).mid(5).toFloat(&ok);
+                    if (ok) { geometry.hasEndDot = true; geometry.endDot = value; }
+                }
+            }
+            if (geometry.points.size() >= 2)
+                arrows.append(geometry);
+        }
+        else
+        {
+            QStringList bdots;
+            QStringList edots;
+            QStringList kept;
+            const QStringList fields = rest.split(QRegExp(QStringLiteral("\\s+")),
+                                                  QString::SkipEmptyParts);
+            for (const QString &field : fields)
+            {
+                if (field.startsWith(QLatin1String("bdots=")))
+                    bdots = field.mid(6).split(QLatin1Char(','), QString::SkipEmptyParts);
+                else if (field.startsWith(QLatin1String("edots=")))
+                    edots = field.mid(6).split(QLatin1Char(','), QString::SkipEmptyParts);
+                else
+                    kept.append(field);
+            }
+            const QStringList parts = kept.join(QLatin1Char(' ')).split(QLatin1Char('|'));
+            for (int i = 0; i < parts.size(); ++i)
+            {
+                const QString token = parts.at(i).trimmed();
+                if (token.isEmpty())
+                    continue;
+                ArrowGeometry geometry;
+                geometry.points = parsePointList(token);
+                if (i < bdots.size())
+                {
+                    bool ok = false;
+                    const float value = bdots.at(i).toFloat(&ok);
+                    if (ok) { geometry.hasBeginDot = true; geometry.beginDot = value; }
+                }
+                if (i < edots.size())
+                {
+                    bool ok = false;
+                    const float value = edots.at(i).toFloat(&ok);
+                    if (ok) { geometry.hasEndDot = true; geometry.endDot = value; }
+                }
+                if (geometry.points.size() >= 2)
+                    arrows.append(geometry);
+            }
+        }
+        if (!arrows.isEmpty())
+        {
+            LineArrows line;
+            line.code = code;
+            line.arrows = arrows;
+            mLineArrows.append(line);
+        }
+    }
+
     void parseMetadata(const QString &text)
     {
         const QStringList lines = text.split(QLatin1Char('\n'));
@@ -742,7 +859,9 @@ private:
             const bool hasNode = comment.contains(QLatin1String("kbe-node "));
             const bool hasContour = comment.contains(QLatin1String("kbe-contour "));
             const bool hasCoords = comment.contains(QLatin1String("kbe-coords "));
-            if (!hasNode && !hasContour && !hasCoords)
+            const bool hasArrow = comment.contains(QLatin1String("kbe-arrow "));
+            const bool hasArrows = comment.contains(QLatin1String("kbe-arrows "));
+            if (!hasNode && !hasContour && !hasCoords && !hasArrow && !hasArrows)
                 continue;
 
             if (hasCoords)
@@ -774,6 +893,8 @@ private:
                 parseNodeMetaLine(comment, code);
             if (hasContour)
                 parseContourMetaLine(comment, code);
+            if (hasArrow || hasArrows)
+                parseArrowMetaLine(comment, code);
         }
     }
 
@@ -859,6 +980,35 @@ private:
                     ContourSpec &spec = mDocument.contours[
                             mDocument.contourIndex.value(key)];
                     spec.coordinateOccurrences.append(line.coordinates.at(i));
+                }
+            }
+        }
+    }
+
+    void resolveArrowComments()
+    {
+        int pairCursor = 0;
+        for (const LineArrows &line : mLineArrows)
+        {
+            for (const ArrowGeometry &geometry : line.arrows)
+            {
+                if (pairCursor >= mDocument.pairs.size())
+                    return;
+                PairSpec &spec = mDocument.pairs[pairCursor++];
+                if (geometry.points.size() >= 2)
+                {
+                    spec.arrowPoints = geometry.points;
+                    spec.hasArrowPoints = true;
+                }
+                if (geometry.hasBeginDot)
+                {
+                    spec.hasBeginDot = true;
+                    spec.beginDot = geometry.beginDot;
+                }
+                if (geometry.hasEndDot)
+                {
+                    spec.hasEndDot = true;
+                    spec.endDot = geometry.endDot;
                 }
             }
         }
@@ -1496,14 +1646,16 @@ QString expressionFor(SCgObject *object, QSet<SCgObject*> &visiting,
                       const QHash<SCgContour*, QString> &contourIds,
                       const QHash<SCgPair*, QString> &pairAliases,
                       int depth = 0,
-                      QList<SCgObject*> *coordinates = 0);
+                      QList<SCgObject*> *coordinates = 0,
+                      QList<SCgPair*> *arrows = 0);
 
 QString pairExpression(SCgPair *pair, QSet<SCgObject*> &visiting,
                        QSet<SCgObject*> *referenced,
                        const QHash<SCgNode*, QString> &nodeKeys,
                        const QHash<SCgContour*, QString> &contourIds,
                        const QHash<SCgPair*, QString> &pairAliases,
-                       int depth, QList<SCgObject*> *coordinates)
+                       int depth, QList<SCgObject*> *coordinates,
+                       QList<SCgPair*> *arrows)
 {
     if (!pair || depth > 32)
         return QStringLiteral("...");
@@ -1514,10 +1666,12 @@ QString pairExpression(SCgPair *pair, QSet<SCgObject*> &visiting,
     const PairOp op = pairOpForType(pair->typeAlias());
     const QString begin = expressionFor(pair->beginObject(), visiting,
                                         referenced, nodeKeys, contourIds,
-                                        pairAliases, depth + 1, coordinates);
+                                        pairAliases, depth + 1, coordinates, arrows);
     const QString end = expressionFor(pair->endObject(), visiting,
                                       referenced, nodeKeys, contourIds,
-                                      pairAliases, depth + 1, coordinates);
+                                      pairAliases, depth + 1, coordinates, arrows);
+    if (arrows)
+        arrows->append(pair);
     visiting.remove(pair);
     return QStringLiteral("(%1 %2 %3)").arg(begin, op.op, end);
 }
@@ -1527,7 +1681,8 @@ QString expressionFor(SCgObject *object, QSet<SCgObject*> &visiting,
                       const QHash<SCgNode*, QString> &nodeKeys,
                       const QHash<SCgContour*, QString> &contourIds,
                       const QHash<SCgPair*, QString> &pairAliases,
-                      int depth, QList<SCgObject*> *coordinates)
+                      int depth, QList<SCgObject*> *coordinates,
+                      QList<SCgPair*> *arrows)
 {
     if (!object)
         return QStringLiteral("...");
@@ -1535,7 +1690,7 @@ QString expressionFor(SCgObject *object, QSet<SCgObject*> &visiting,
     {
         SCgBus *bus = static_cast<SCgBus*>(object);
         return expressionFor(bus->owner(), visiting, referenced, nodeKeys,
-                             contourIds, pairAliases, depth + 1, coordinates);
+                             contourIds, pairAliases, depth + 1, coordinates, arrows);
     }
     if (object->type() == SCgNode::Type)
     {
@@ -1579,7 +1734,7 @@ QString expressionFor(SCgObject *object, QSet<SCgObject*> &visiting,
         if (!alias.isEmpty())
             return QLatin1Char('@') + alias;
         return pairExpression(pair, visiting, referenced, nodeKeys,
-                              contourIds, pairAliases, depth, coordinates);
+                              contourIds, pairAliases, depth, coordinates, arrows);
     }
     if (object->type() == SCgContour::Type)
     {
@@ -1752,15 +1907,81 @@ void appendCoordinateObjects(const QList<SCgObject*> &objects,
     }
 }
 
+QString arrowPointsText(SCgPair *pair)
+{
+    if (!pair)
+        return QString();
+    QStringList points;
+    QVector<QPointF> scene = pair->scenePoints();
+    if (scene.size() < 2)
+    {
+        if (pair->beginObject())
+            scene.append(pair->beginObject()->scenePos());
+        if (pair->endObject())
+            scene.append(pair->endObject()->scenePos());
+    }
+    for (const QPointF &point : scene)
+        points.append(formatCoordinate(point));
+    return points.join(QLatin1Char(';'));
+}
+
+bool pairEndpointIsEdge(SCgObject *object)
+{
+    return object && (object->type() == SCgPair::Type ||
+                      object->type() == SCgBus::Type);
+}
+
+QString arrowGeometryComment(const QList<SCgPair*> &arrows)
+{
+    if (arrows.isEmpty())
+        return QString();
+    if (arrows.size() == 1)
+    {
+        SCgPair *pair = arrows.first();
+        QString text = QStringLiteral("kbe-arrow ") + arrowPointsText(pair);
+        if (pairEndpointIsEdge(pair->beginObject()))
+            text += QStringLiteral(" bdot=") +
+                    formatCoordinateNumber(pair->beginDot());
+        if (pairEndpointIsEdge(pair->endObject()))
+            text += QStringLiteral(" edot=") +
+                    formatCoordinateNumber(pair->endDot());
+        return text;
+    }
+
+    QStringList geometries;
+    QStringList bdots;
+    QStringList edots;
+    bool anyBeginDot = false;
+    bool anyEndDot = false;
+    for (SCgPair *pair : arrows)
+    {
+        geometries.append(arrowPointsText(pair));
+        const bool beginEdge = pairEndpointIsEdge(pair->beginObject());
+        const bool endEdge = pairEndpointIsEdge(pair->endObject());
+        anyBeginDot = anyBeginDot || beginEdge;
+        anyEndDot = anyEndDot || endEdge;
+        bdots.append(formatCoordinateNumber(pair->beginDot()));
+        edots.append(formatCoordinateNumber(pair->endDot()));
+    }
+    QString text = QStringLiteral("kbe-arrows ") + geometries.join(QStringLiteral(" | "));
+    if (anyBeginDot)
+        text += QStringLiteral(" bdots=") + bdots.join(QLatin1Char(','));
+    if (anyEndDot)
+        text += QStringLiteral(" edots=") + edots.join(QLatin1Char(','));
+    return text;
+}
+
 QString coordinateComment(const QList<SCgObject*> &objects,
-                          const QString &extra = QString())
+                          const QString &extra = QString(),
+                          const QList<SCgPair*> &arrows = QList<SCgPair*>())
 {
     QList<SCgObject*> expanded;
     appendCoordinateObjects(objects, expanded);
     QStringList coordinates;
     for (SCgObject *object : expanded)
         coordinates.append(formatCoordinate(object->scenePos()));
-    if (coordinates.isEmpty() && extra.isEmpty())
+    const QString arrowText = arrowGeometryComment(arrows);
+    if (coordinates.isEmpty() && extra.isEmpty() && arrowText.isEmpty())
         return QString();
     QString comment = QStringLiteral(" // kbe-coords ");
     comment += coordinates.join(QLatin1Char(';'));
@@ -1769,6 +1990,12 @@ QString coordinateComment(const QList<SCgObject*> &objects,
         if (!coordinates.isEmpty())
             comment += QLatin1Char(' ');
         comment += extra;
+    }
+    if (!arrowText.isEmpty())
+    {
+        if (!comment.endsWith(QLatin1Char(' ')))
+            comment += QLatin1Char(' ');
+        comment += arrowText;
     }
     return comment;
 }
@@ -2032,12 +2259,13 @@ QString Converter::generate(SCgScene *scene,
         if (alias.isEmpty())
             continue;
         QList<SCgObject*> aliasCoordinates;
+        QList<SCgPair*> aliasArrows;
         visiting.clear();
         const QString expression = pairExpression(pair, visiting, &referencedPairs,
                                                   nodeKeys, contourIds, pairAliases,
-                                                  0, &aliasCoordinates);
+                                                  0, &aliasCoordinates, &aliasArrows);
         lines.append(QStringLiteral("@%1 = %2;;").arg(alias, expression) +
-                     coordinateComment(aliasCoordinates));
+                     coordinateComment(aliasCoordinates, QString(), aliasArrows));
     }
 
     const auto endpoint = [](SCgObject *object) -> SCgObject* {
@@ -2059,16 +2287,20 @@ QString Converter::generate(SCgScene *scene,
 
         const PairOp op = pairOpForType(pair->typeAlias());
         QList<SCgObject*> pairCoordinates;
+        QList<SCgPair*> lineArrows;
         visiting.clear();
         const QString begin = expressionFor(beginObject, visiting,
                                             &referencedPairs, nodeKeys, contourIds,
-                                            pairAliases, 0, &pairCoordinates);
+                                            pairAliases, 0, &pairCoordinates,
+                                            &lineArrows);
         visiting.clear();
         const QString end = expressionFor(endObject, visiting,
                                           &referencedPairs, nodeKeys, contourIds,
-                                          pairAliases, 0, &pairCoordinates);
+                                          pairAliases, 0, &pairCoordinates,
+                                          &lineArrows);
+        lineArrows.append(pair);
         lines.append(QStringLiteral("%1 %2 %3;;").arg(begin, op.op, end) +
-                     coordinateComment(pairCoordinates));
+                     coordinateComment(pairCoordinates, QString(), lineArrows));
     }
 
     if (lines.isEmpty())
@@ -2574,6 +2806,23 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error,
             else
                 node->setPos(target);
         }
+    }
+
+    // Restore arrow geometry (bend points and attachment dots) from inline
+    // kbe-arrow / kbe-arrows comments after node positions are in place.
+    for (const PairSpec &spec : document.pairs)
+    {
+        SCgPair *pair = pairsByKey.value(spec.key, 0);
+        if (!pair || pair->isDead())
+            continue;
+        if (spec.hasBeginDot)
+            pair->setBeginDot(spec.beginDot);
+        if (spec.hasEndDot)
+            pair->setEndDot(spec.endDot);
+        if (spec.hasArrowPoints && spec.arrowPoints.size() >= 2)
+            pair->setPoints(spec.arrowPoints);
+        else if (spec.hasBeginDot || spec.hasEndDot)
+            pair->positionChanged();
     }
 
     // Contour membership in SCS lists nodes and nested contours; pairs are

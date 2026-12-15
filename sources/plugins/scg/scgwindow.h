@@ -105,6 +105,7 @@ protected:
 
     //! Highlight the object referenced by a coordinate in the SCS editor.
     void highlightSceneCoordinate(const QPointF &position);
+    void highlightSceneArrow(const QVector<QPointF> &points);
     void clearSceneCoordinateHighlight();
 
     //! @copydoc EditorInterface::toolBar

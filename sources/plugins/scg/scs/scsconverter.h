@@ -73,6 +73,12 @@ struct PairSpec
     QString beginKey;
     QString endKey;
     QString typeAlias;
+    QVector<QPointF> arrowPoints;
+    bool hasArrowPoints = false;
+    bool hasBeginDot = false;
+    bool hasEndDot = false;
+    float beginDot = 0.0f;
+    float endDot = 0.0f;
 };
 
 /*! A contour represented as a structure node with membership edges. */

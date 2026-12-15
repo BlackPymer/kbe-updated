@@ -51,6 +51,8 @@ signals:
     void textEdited(const QString &text);
     //! The text cursor is on a coordinate pair inside `// kbe-coords`.
     void sceneCoordinateHovered(const QPointF &position);
+    //! The cursor is on an arrow geometry inside kbe-arrow/kbe-arrows.
+    void sceneArrowHovered(const QVector<QPointF> &points);
     //! The cursor left a coordinate pair / coordinate highlight was cleared.
     void sceneCoordinateCleared();
 

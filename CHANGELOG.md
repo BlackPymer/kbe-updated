@@ -15,7 +15,14 @@
   compound edges are emitted once (using `@alias` for shared inner edges).
 * Placing the SCS cursor on a coordinate inside `// kbe-coords` highlights
   the corresponding object on the canvas and the related token in the SCS
-  line, including statements that mention three or more objects.
+  line, including statements that mention three or more objects.  Hovering
+  coordinates inside `kbe-arrow` / `kbe-arrows` selects the matching arrow on
+  the canvas.
+* Arrow geometry (including bent arrows and attachments to other arrows or
+  buses) is stored inline: `kbe-arrow p1;p2;...` for a single arrow and
+  `kbe-arrows ... | ...` for lines with nested arrows, with optional
+  `bdot`/`edot` attachment fractions.  Editing a bend coordinate moves the
+  arrow and reverting restores the exact shape.
 * Windows portable builds now ship the OpenSSL runtime DLLs required by Qt 5,
   fixing `TLS initialization failed` when joining KBE Cloud rooms.
 * The Python MCP bridge now sends a KBE user agent so Cloudflare does not

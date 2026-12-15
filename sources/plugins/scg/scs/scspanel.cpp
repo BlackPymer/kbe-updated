@@ -357,6 +357,80 @@ void SCgScsPanel::clearCoordinateHighlight(bool notify)
     mCoordinateHighlightActive = false;
 }
 
+static bool parseCoordinatePoints(const QString &token, QVector<QPointF> *points)
+{
+    if (!points)
+        return false;
+    points->clear();
+    const QStringList pairs = token.trimmed().split(QLatin1Char(';'),
+                                                     QString::SkipEmptyParts);
+    if (pairs.size() < 2)
+        return false;
+    for (const QString &pair : pairs)
+    {
+        const QStringList xy = pair.split(QLatin1Char(','));
+        if (xy.size() != 2)
+            return false;
+        bool okX = false, okY = false;
+        const double x = xy.at(0).toDouble(&okX);
+        const double y = xy.at(1).toDouble(&okY);
+        if (!okX || !okY)
+            return false;
+        points->append(QPointF(x, y));
+    }
+    return true;
+}
+
+static bool arrowHoverPointsAt(const QString &line, int column,
+                               QVector<QPointF> *points)
+{
+    const QString pluralMarker = QStringLiteral("kbe-arrows ");
+    const int pluralPos = line.indexOf(pluralMarker);
+    if (pluralPos >= 0)
+    {
+        const int start = pluralPos + pluralMarker.size();
+        int regionEnd = line.size();
+        const int bdots = line.indexOf(QLatin1String(" bdots="), start);
+        const int edots = line.indexOf(QLatin1String(" edots="), start);
+        if (bdots >= 0) regionEnd = qMin(regionEnd, bdots);
+        if (edots >= 0) regionEnd = qMin(regionEnd, edots);
+        if (column < start || column > regionEnd)
+            return false;
+        int segStart = start;
+        for (int i = start; i <= regionEnd; ++i)
+        {
+            if (i == regionEnd || line.at(i) == QLatin1Char('|'))
+            {
+                if (column >= segStart && column <= i)
+                {
+                    const QString segment = line.mid(segStart, i - segStart);
+                    const QString token = segment.trimmed();
+                    if (token.isEmpty())
+                        return false;
+                    const int tokenStart = segStart + segment.indexOf(token);
+                    if (column < tokenStart || column > tokenStart + token.size())
+                        return false;
+                    return parseCoordinatePoints(token, points);
+                }
+                segStart = i + 1;
+            }
+        }
+        return false;
+    }
+
+    const QString singleMarker = QStringLiteral("kbe-arrow ");
+    const int singlePos = line.indexOf(singleMarker);
+    if (singlePos < 0)
+        return false;
+    const int start = singlePos + singleMarker.size();
+    int end = start;
+    while (end < line.size() && !line.at(end).isSpace())
+        ++end;
+    if (column < start || column > end)
+        return false;
+    return parseCoordinatePoints(line.mid(start, end - start), points);
+}
+
 void SCgScsPanel::onCursorPositionChanged()
 {
     if (!mEditor)
@@ -366,6 +440,16 @@ void SCgScsPanel::onCursorPositionChanged()
     const QTextBlock block = cursor.block();
     const QString line = block.text();
     const int column = cursor.positionInBlock();
+
+    QVector<QPointF> arrowPoints;
+    if (arrowHoverPointsAt(line, column, &arrowPoints))
+    {
+        mEditor->setExtraSelections(QList<QTextEdit::ExtraSelection>());
+        mCoordinateHighlightActive = true;
+        emit sceneArrowHovered(arrowPoints);
+        return;
+    }
+
     const QString marker = QStringLiteral("// kbe-coords ");
     const int markerIndex = line.indexOf(marker);
     const int start = markerIndex >= 0 ? markerIndex + marker.size() : -1;
