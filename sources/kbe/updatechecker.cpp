@@ -137,6 +137,58 @@ QString readLastLogLine(const QString &path)
     return lines.last().trimmed();
 }
 
+QString formatBytes(qint64 bytes)
+{
+    const double value = double(qMax<qint64>(0, bytes));
+    if (bytes >= 1024 * 1024)
+        return QStringLiteral("%1 MB").arg(value / (1024.0 * 1024.0), 0, 'f', 1);
+    if (bytes >= 1024)
+        return QStringLiteral("%1 KB").arg(value / 1024.0, 0, 'f', 1);
+    return QStringLiteral("%1 B").arg(bytes);
+}
+
+struct UpdateProgress
+{
+    QString state;
+    QString detail;
+    int percent = -1;
+    qint64 done = 0;
+    qint64 total = 0;
+};
+
+UpdateProgress parseProgressState(const QString &line)
+{
+    UpdateProgress result;
+    const QString trimmed = line.trimmed();
+    if (trimmed.isEmpty())
+        return result;
+    const int space = trimmed.indexOf(QRegExp(QStringLiteral("\\s")));
+    result.state = space < 0 ? trimmed : trimmed.left(space);
+    result.detail = space < 0 ? QString() : trimmed.mid(space).trimmed();
+
+    if (result.state == QLatin1String("downloading") ||
+        result.state == QLatin1String("verifying"))
+    {
+        const QStringList fields = result.detail.split(
+                    QRegExp(QStringLiteral("\\s+")), QString::SkipEmptyParts);
+        // downloading <asset> <percent> <done> <total>
+        if (result.state == QLatin1String("downloading") && fields.size() >= 4)
+        {
+            bool okPercent = false, okDone = false, okTotal = false;
+            const int percent = fields.at(1).toInt(&okPercent);
+            const qint64 done = fields.at(2).toLongLong(&okDone);
+            const qint64 total = fields.at(3).toLongLong(&okTotal);
+            if (okPercent)
+                result.percent = qBound(0, percent, 100);
+            if (okDone)
+                result.done = qMax<qint64>(0, done);
+            if (okTotal)
+                result.total = qMax<qint64>(0, total);
+        }
+    }
+    return result;
+}
+
 } // namespace
 
 QString kbeInstallRoot()
@@ -423,6 +475,8 @@ void UpdateChecker::launchUpdater(const ReleaseInfo &release)
     status->setWordWrap(true);
     QProgressBar *bar = new QProgressBar(&progress);
     bar->setRange(0, 0);
+    bar->setAlignment(Qt::AlignCenter);
+    bar->setTextVisible(true);
     layout->addWidget(status);
     layout->addWidget(bar);
 
@@ -430,35 +484,74 @@ void UpdateChecker::launchUpdater(const ReleaseInfo &release)
     poll.setInterval(150);
     QElapsedTimer elapsed;
     elapsed.start();
+    QString lastState;
     bool ready = false;
     bool failed = false;
     connect(&poll, &QTimer::timeout, &progress, [&]() {
         QFile file(progressFile);
         if (file.open(QIODevice::ReadOnly))
         {
-            const QString state = QString::fromUtf8(file.readAll()).trimmed();
-            if (state.startsWith(QLatin1String("error")))
+            const QString raw = QString::fromUtf8(file.readAll()).trimmed();
+            if (raw.isEmpty())
+                return;
+            const UpdateProgress state = parseProgressState(raw);
+            if (state.state == QLatin1String("error"))
             {
                 failed = true;
                 poll.stop();
-                const QString detail = state.mid(5).trimmed();
                 QMessageBox::warning(&progress, tr("Update"),
-                                     detail.isEmpty()
+                                     state.detail.isEmpty()
                                      ? tr("Could not install the update.")
-                                     : detail);
+                                     : state.detail);
                 progress.reject();
             }
-            else if (state.startsWith(QLatin1String("ready")))
+            else if (state.state == QLatin1String("ready"))
             {
                 ready = true;
                 poll.stop();
+                bar->setRange(0, 100);
+                bar->setValue(100);
+                bar->setFormat(QStringLiteral("100%"));
                 status->setText(tr("Installing the update… KBE will restart now."));
                 progress.accept();
             }
-            else if (state.startsWith(QLatin1String("downloading")))
-                status->setText(tr("Downloading update %1…").arg(release.version));
-            else if (state.startsWith(QLatin1String("extracting")))
-                status->setText(tr("Extracting update…"));
+            else if (state.state == QLatin1String("downloading"))
+            {
+                const int percent = qMax(0, state.percent);
+                bar->setRange(0, 100);
+                bar->setValue(percent);
+                bar->setFormat(QStringLiteral("%1%").arg(percent));
+                QString text = tr("Downloading update %1… %2%")
+                        .arg(release.version).arg(percent);
+                if (state.total > 0)
+                    text += tr(" (%1 of %2)")
+                            .arg(formatBytes(state.done), formatBytes(state.total));
+                else if (state.done > 0)
+                    text += tr(" (%1 downloaded)").arg(formatBytes(state.done));
+                status->setText(text);
+                lastState = state.state;
+            }
+            else if (state.state == QLatin1String("verifying"))
+            {
+                bar->setRange(0, 100);
+                bar->setValue(100);
+                bar->setFormat(QStringLiteral("100%"));
+                status->setText(tr("Verifying update checksum…"));
+                lastState = state.state;
+            }
+            else if (state.state == QLatin1String("extracting"))
+            {
+                if (lastState != state.state)
+                    status->setText(tr("Extracting update…"));
+                bar->setRange(0, 0);
+                bar->setFormat(QString());
+                lastState = state.state;
+            }
+            else if (state.state == QLatin1String("starting") && lastState.isEmpty())
+            {
+                status->setText(tr("Preparing update…"));
+                lastState = state.state;
+            }
         }
         else if (elapsed.elapsed() > 120000)
         {

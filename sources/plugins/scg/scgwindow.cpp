@@ -1101,6 +1101,11 @@ bool SCgWindow::canAcceptRemoteState() const
         return true;
     if (mScene->isDrawing() || mScene->isUserInteracting())
         return false;
+    // Keep a just-typed SCS edit alive: a remote snapshot arriving within the
+    // conversion debounce window must not replace the panel text and drop the
+    // local change.  Collaboration defers the snapshot until the edit applied.
+    if (mScsPanel && mScsPanel->hasPendingEdit())
+        return false;
     // Do not replace the scene while a modal dialog or context menu is open:
     // its actions hold pointers to the current objects.
     if (QApplication::activeModalWidget() || QApplication::activePopupWidget())

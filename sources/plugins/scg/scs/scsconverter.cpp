@@ -289,6 +289,44 @@ QString keynodeType(const QString &idtf)
     return map.value(idtf);
 }
 
+QStringList nodeTypeParts(const QString &alias)
+{
+    return alias.split(QLatin1Char('/'));
+}
+
+int nodeTypeKindIndex(const QStringList &parts)
+{
+    if (parts.size() < 3 || parts.at(0) != QLatin1String("node"))
+        return -1;
+    int index = 2;
+    if (parts.size() > 3 &&
+        (parts.at(2) == QLatin1String("perm") ||
+         parts.at(2) == QLatin1String("temp") ||
+         parts.at(2) == QLatin1String("any")))
+        index = 3;
+    return index < parts.size() ? index : -1;
+}
+
+QString nodeTypeKind(const QString &alias)
+{
+    const QStringList parts = nodeTypeParts(alias);
+    const int index = nodeTypeKindIndex(parts);
+    return index >= 0 ? parts.at(index) : QString();
+}
+
+bool equivalentNodeType(const QString &left, const QString &right)
+{
+    if (left == right)
+        return true;
+    const QStringList a = nodeTypeParts(left);
+    const QStringList b = nodeTypeParts(right);
+    if (a.size() < 3 || b.size() < 3)
+        return false;
+    if (a.at(0) != b.at(0) || a.at(1) != b.at(1))
+        return false;
+    return nodeTypeKind(left) == nodeTypeKind(right);
+}
+
 QString typeToKeynode(const QString &alias)
 {
     static const QHash<QString, QString> map = {
@@ -301,7 +339,33 @@ QString typeToKeynode(const QString &alias)
         {"node/const/relation", "sc_node_non_role_relation"},
         {"node/const/abstract", "sc_node_abstract"}
     };
-    return map.value(alias);
+    const auto direct = map.constFind(alias);
+    if (direct != map.constEnd())
+        return direct.value();
+
+    // KBE GWF files commonly use four-part aliases such as
+    // node/const/perm/group.  They describe the same node kind as the shorter
+    // three-part aliases and must be representable with standard SCS type
+    // keynodes so the generated text stays valid OSTIS SCS.
+    const QStringList parts = nodeTypeParts(alias);
+    if (parts.size() < 3 || parts.at(0) != QLatin1String("node") ||
+        parts.at(1) != QLatin1String("const"))
+        return QString();
+    const int index = nodeTypeKindIndex(parts);
+    if (index < 0)
+        return QString();
+    const QString kind = parts.at(index);
+    static const QHash<QString, QString> kindMap = {
+        {"general", "sc_node"},
+        {"group", "sc_node_class"},
+        {"material", "sc_node_material"},
+        {"struct", "sc_node_struct"},
+        {"tuple", "sc_node_tuple"},
+        {"role", "sc_node_role_relation"},
+        {"relation", "sc_node_non_role_relation"},
+        {"abstract", "sc_node_abstract"}
+    };
+    return kindMap.value(kind);
 }
 
 QString pairTypeFromLevel1(const QString &predicate)
@@ -462,6 +526,12 @@ void decodeNodeContentMeta(const QString &encoded, NodeMeta &meta)
     meta.contentData = content.value("data").toString();
 }
 
+struct LineCoordinate
+{
+    QString code;
+    QVector<QPointF> coordinates;
+};
+
 class Parser
 {
 public:
@@ -470,6 +540,7 @@ public:
         parseMetadata(text);
         parseText(stripComments(text));
         normalizeContours();
+        resolveCoordinateComments();
     }
 
     Document document() const { return mDocument; }
@@ -478,6 +549,7 @@ private:
     Document mDocument;
     QHash<QString, Element> mAliases;
     QHash<QString, NodeMeta> mNodeMeta;
+    QVector<LineCoordinate> mLineCoordinates;
     int mAnon;
     int mPairCounter;
 
@@ -509,6 +581,7 @@ private:
     {
         if (element.key.isEmpty())
             return;
+        mDocument.contourManaged = true;
         ContourSpec &spec = ensureContourSpec(element.key);
         spec.idtf = element.key.startsWith(QLatin1String("kbe_contour_"))
                 ? QString() : element.idtf;
@@ -525,105 +598,238 @@ private:
             spec.children.append(childKey);
     }
 
+    QString firstCodeToken(const QString &code) const
+    {
+        const QString trimmed = code.trimmed();
+        if (trimmed.isEmpty())
+            return QString();
+        const QStringList parts = trimmed.split(
+                    QRegExp(QStringLiteral("\\s+")), QString::SkipEmptyParts);
+        return parts.isEmpty() ? QString() : parts.first();
+    }
+
+    static QStringList markerFields(const QString &comment, const QString &marker)
+    {
+        const int pos = comment.indexOf(marker);
+        if (pos < 0)
+            return QStringList();
+        const QString rest = comment.mid(pos + marker.size()).trimmed();
+        if (rest.isEmpty())
+            return QStringList();
+        return rest.split(QRegExp(QStringLiteral("\\s+")), QString::SkipEmptyParts);
+    }
+
+    void parseNodeMetaLine(const QString &comment, const QString &code)
+    {
+        QStringList fields = markerFields(comment, QStringLiteral("kbe-node "));
+        if (fields.isEmpty())
+            return;
+        NodeMeta meta;
+        int fieldStart = 0;
+        if (!fields.first().contains(QLatin1Char('=')))
+        {
+            meta.token = decodeMetaValue(fields.first());
+            fieldStart = 1;
+        }
+        else
+            meta.token = firstCodeToken(code);
+        if (meta.token.isEmpty())
+            return;
+
+        bool hasX = false, hasY = false;
+        double x = 0.0, y = 0.0;
+        for (int i = fieldStart; i < fields.size(); ++i)
+        {
+            const QString token = fields.at(i);
+            if (token.startsWith(QLatin1String("uid=")))
+                meta.uid = token.mid(4);
+            else if (token.startsWith(QLatin1String("idtf=")))
+                meta.idtf = decodeMetaValue(token.mid(5));
+            else if (token.startsWith(QLatin1String("type=")))
+                meta.typeAlias = decodeMetaValue(token.mid(5));
+            else if (token.startsWith(QLatin1String("content=")))
+                decodeNodeContentMeta(token.mid(8), meta);
+            else if (token.startsWith(QLatin1String("x=")))
+            {
+                x = token.mid(2).toDouble();
+                hasX = true;
+            }
+            else if (token.startsWith(QLatin1String("y=")))
+            {
+                y = token.mid(2).toDouble();
+                hasY = true;
+            }
+            else if (token.startsWith(QLatin1String("idtf_pos=")))
+            {
+                bool ok = false;
+                const int pos = token.mid(9).toInt(&ok);
+                if (ok)
+                {
+                    meta.hasIdtfPos = true;
+                    meta.idtfPos = pos;
+                }
+            }
+        }
+        if (hasX && hasY)
+        {
+            meta.hasPosition = true;
+            meta.position = QPointF(x, y);
+        }
+        mNodeMeta.insert(meta.token, meta);
+        addMetaNode(meta.token, meta);
+    }
+
+    void parseContourMetaLine(const QString &comment, const QString &code)
+    {
+        QStringList fields = markerFields(comment, QStringLiteral("kbe-contour "));
+        if (fields.isEmpty())
+            return;
+        QString id;
+        int fieldStart = 0;
+        if (!fields.first().contains(QLatin1Char('=')))
+        {
+            id = fields.first();
+            fieldStart = 1;
+        }
+        else
+            id = firstCodeToken(code);
+        if (id.isEmpty())
+            return;
+
+        ContourSpec &spec = ensureContourSpec(nodeKeyForIdtf(id));
+        mDocument.contourManaged = true;
+        for (int i = fieldStart; i < fields.size(); ++i)
+        {
+            const QString token = fields.at(i);
+            if (token.startsWith(QLatin1String("points=")))
+            {
+                const QString value = token.mid(7);
+                spec.points.clear();
+                for (const QString &pair : value.split(QLatin1Char(';'),
+                                                       QString::SkipEmptyParts))
+                {
+                    const QStringList xy = pair.split(QLatin1Char(','));
+                    if (xy.size() == 2)
+                        spec.points.append(QPointF(xy.at(0).toDouble(),
+                                                   xy.at(1).toDouble()));
+                }
+                spec.hasPoints = !spec.points.isEmpty();
+            }
+            else if (token.startsWith(QLatin1String("color=")))
+                spec.color = token.mid(6);
+            else if (token.startsWith(QLatin1String("back=")))
+                spec.colorBack = token.mid(5);
+            else if (token.startsWith(QLatin1String("uid=")))
+                spec.uid = token.mid(4);
+        }
+    }
+
     void parseMetadata(const QString &text)
     {
         const QStringList lines = text.split(QLatin1Char('\n'));
         for (const QString &raw : lines)
         {
-            const QString line = raw.trimmed();
-            if (!line.startsWith(QLatin1String("//")))
+            const int commentIndex = raw.indexOf(QLatin1String("//"));
+            if (commentIndex < 0)
                 continue;
-            if (line.contains(QLatin1String("kbe-contours-managed")))
+            const QString code = raw.left(commentIndex).trimmed();
+            const QString comment = raw.mid(commentIndex);
+            if (comment.contains(QLatin1String("kbe-contours-managed")))
             {
                 mDocument.contourManaged = true;
                 continue;
             }
-            if (!line.contains(QLatin1String("kbe-contour ")) &&
-                !line.contains(QLatin1String("kbe-node ")))
+            const bool hasNode = comment.contains(QLatin1String("kbe-node "));
+            const bool hasContour = comment.contains(QLatin1String("kbe-contour "));
+            const bool hasCoords = comment.contains(QLatin1String("kbe-coords "));
+            if (!hasNode && !hasContour && !hasCoords)
                 continue;
 
-            const QStringList tokens = line.mid(2).trimmed()
-                    .split(QRegExp(QStringLiteral("\\s+")), QString::SkipEmptyParts);
-            if (tokens.size() < 2)
-                continue;
-
-            if (tokens.at(0) == QLatin1String("kbe-node"))
+            if (hasCoords)
             {
-                NodeMeta meta;
-                meta.token = decodeMetaValue(tokens.at(1));
-                bool hasX = false, hasY = false;
-                double x = 0.0, y = 0.0;
-                for (int i = 2; i < tokens.size(); ++i)
+                const QStringList coordsFields =
+                        markerFields(comment, QStringLiteral("kbe-coords "));
+                if (!coordsFields.isEmpty())
                 {
-                    const QString token = tokens.at(i);
-                    if (token.startsWith(QLatin1String("uid=")))
-                        meta.uid = token.mid(4);
-                    else if (token.startsWith(QLatin1String("idtf=")))
-                        meta.idtf = decodeMetaValue(token.mid(5));
-                    else if (token.startsWith(QLatin1String("type=")))
-                        meta.typeAlias = decodeMetaValue(token.mid(5));
-                    else if (token.startsWith(QLatin1String("content=")))
-                        decodeNodeContentMeta(token.mid(8), meta);
-                    else if (token.startsWith(QLatin1String("x=")))
-                    {
-                        x = token.mid(2).toDouble();
-                        hasX = true;
-                    }
-                    else if (token.startsWith(QLatin1String("y=")))
-                    {
-                        y = token.mid(2).toDouble();
-                        hasY = true;
-                    }
-                    else if (token.startsWith(QLatin1String("idtf_pos=")))
-                    {
-                        bool ok = false;
-                        const int pos = token.mid(9).toInt(&ok);
-                        if (ok)
-                        {
-                            meta.hasIdtfPos = true;
-                            meta.idtfPos = pos;
-                        }
-                    }
-                }
-                if (hasX && hasY)
-                {
-                    meta.hasPosition = true;
-                    meta.position = QPointF(x, y);
-                }
-                if (!meta.token.isEmpty())
-                {
-                    mNodeMeta.insert(meta.token, meta);
-                    addMetaNode(meta.token, meta);
-                }
-                continue;
-            }
-
-            if (tokens.at(0) != QLatin1String("kbe-contour"))
-                continue;
-
-            ContourSpec &spec = ensureContourSpec(nodeKeyForIdtf(tokens.at(1)));
-            for (int i = 2; i < tokens.size(); ++i)
-            {
-                const QString token = tokens.at(i);
-                if (token.startsWith(QLatin1String("points=")))
-                {
-                    const QString value = token.mid(7);
-                    for (const QString &pair : value.split(QLatin1Char(';'),
-                                                           QString::SkipEmptyParts))
+                    QVector<QPointF> points;
+                    const QStringList pairs = coordsFields.first().split(
+                                QLatin1Char(';'), QString::SkipEmptyParts);
+                    for (const QString &pair : pairs)
                     {
                         const QStringList xy = pair.split(QLatin1Char(','));
                         if (xy.size() == 2)
-                            spec.points.append(QPointF(xy.at(0).toDouble(),
-                                                       xy.at(1).toDouble()));
+                            points.append(QPointF(xy.at(0).toDouble(),
+                                                  xy.at(1).toDouble()));
                     }
-                    spec.hasPoints = !spec.points.isEmpty();
+                    if (!points.isEmpty())
+                    {
+                        LineCoordinate line;
+                        line.code = code;
+                        line.coordinates = points;
+                        mLineCoordinates.append(line);
+                    }
                 }
-                else if (token.startsWith(QLatin1String("color=")))
-                    spec.color = token.mid(6);
-                else if (token.startsWith(QLatin1String("back=")))
-                    spec.colorBack = token.mid(5);
-                else if (token.startsWith(QLatin1String("uid=")))
-                    spec.uid = token.mid(4);
+            }
+            if (hasNode)
+                parseNodeMetaLine(comment, code);
+            if (hasContour)
+                parseContourMetaLine(comment, code);
+        }
+    }
+
+    static void appendCodeTokens(const QString &code, QStringList &out)
+    {
+        for (int i = 0; i < code.size(); ++i)
+        {
+            const QChar c = code.at(i);
+            if (!(c.isLetterOrNumber() || c == QLatin1Char('_')))
+                continue;
+            const int start = i;
+            while (i < code.size() &&
+                   (code.at(i).isLetterOrNumber() ||
+                    code.at(i) == QLatin1Char('_')))
+                ++i;
+            if (i < code.size())
+            {
+                const QChar suffix = code.at(i);
+                if (suffix == QLatin1Char('*') || suffix == QLatin1Char('\'') ||
+                    suffix == QLatin1Char('^'))
+                    ++i;
+            }
+            out.append(code.mid(start, i - start));
+        }
+    }
+
+    void resolveCoordinateComments()
+    {
+        for (const LineCoordinate &line : mLineCoordinates)
+        {
+            QStringList tokens;
+            appendCodeTokens(line.code, tokens);
+            QVector<QString> objectKeys;
+            for (const QString &token : tokens)
+            {
+                const QString key = nodeKeyForIdtf(token);
+                if (mDocument.nodeIndex.contains(key) ||
+                    mDocument.contourKeys.contains(key))
+                    objectKeys.append(key);
+            }
+            const int count = qMin(line.coordinates.size(), objectKeys.size());
+            for (int i = 0; i < count; ++i)
+            {
+                const QString key = objectKeys.at(i);
+                if (mDocument.nodeIndex.contains(key))
+                {
+                    NodeSpec &spec = mDocument.nodes[mDocument.nodeIndex.value(key)];
+                    spec.coordinateOccurrences.append(line.coordinates.at(i));
+                }
+                else if (mDocument.contourKeys.contains(key) &&
+                         mDocument.contourIndex.contains(key))
+                {
+                    ContourSpec &spec = mDocument.contours[
+                            mDocument.contourIndex.value(key)];
+                    spec.coordinateOccurrences.append(line.coordinates.at(i));
+                }
             }
         }
     }
@@ -1137,13 +1343,137 @@ private:
     }
 };
 
+bool isPlainScsNodeToken(SCgNode *node)
+{
+    if (!node)
+        return false;
+    const QString idtf = node->idtfValue();
+    if (idtf.isEmpty() || idtf != idtf.trimmed())
+        return false;
+    if (idtf == QLatin1String("...") || idtf == QLatin1String("kbe_contour"))
+        return false;
+    if (!keynodeType(idtf).isEmpty())
+        return false;
+
+    QString body = idtf;
+    QChar suffix;
+    const QChar last = body.at(body.size() - 1);
+    if (last == QLatin1Char('*') || last == QLatin1Char('\'') ||
+        last == QLatin1Char('^'))
+    {
+        suffix = last;
+        body.chop(1);
+    }
+    if (body.isEmpty())
+        return false;
+    const QChar first = body.at(0);
+    if (!first.isLetter())
+        return false;
+    for (const QChar c : body)
+        if (!(c.isLetterOrNumber() || c == QLatin1Char('_')))
+            return false;
+
+    const QString type = node->typeAlias();
+    const bool defaultType = type.isEmpty() ||
+            type == QLatin1String(kDefaultNodeType);
+    if (!defaultType && typeToKeynode(type).isEmpty())
+        return false;
+
+    if (!suffix.isNull())
+    {
+        const QString kind = nodeTypeKind(type);
+        if (suffix == QLatin1Char('*') && kind != QLatin1String("relation"))
+            return false;
+        if (suffix == QLatin1Char('\'') && kind != QLatin1String("role"))
+            return false;
+        if (suffix == QLatin1Char('^') && kind != QLatin1String("group"))
+            return false;
+    }
+    return true;
+}
+
+QString sanitizedNodeToken(SCgNode *node, QSet<QString> &usedTokens)
+{
+    QString idtf = node->idtfValue().trimmed();
+    QChar suffix;
+    if (!idtf.isEmpty())
+    {
+        const QChar last = idtf.at(idtf.size() - 1);
+        if (last == QLatin1Char('*') || last == QLatin1Char('\'') ||
+            last == QLatin1Char('^'))
+        {
+            suffix = last;
+            idtf.chop(1);
+        }
+    }
+
+    QString body;
+    bool lastUnderscore = false;
+    for (const QChar c : idtf)
+    {
+        if (c.isLetterOrNumber() || c == QLatin1Char('_'))
+        {
+            body.append(c);
+            lastUnderscore = c == QLatin1Char('_');
+        }
+        else if (!lastUnderscore && !body.isEmpty())
+        {
+            body.append(QLatin1Char('_'));
+            lastUnderscore = true;
+        }
+    }
+    while (body.endsWith(QLatin1Char('_')))
+        body.chop(1);
+    if (body.size() > 64)
+    {
+        body = body.left(64);
+        while (body.endsWith(QLatin1Char('_')))
+            body.chop(1);
+    }
+    if (body.isEmpty())
+        body = QStringLiteral("kbe_node_%1")
+                .arg(node->uid().toString(QUuid::WithoutBraces).left(8));
+    if (body.at(0).isDigit())
+        body.prepend(QStringLiteral("kbe_"));
+    if (body == QLatin1String("...") || body == QLatin1String("kbe_contour") ||
+        !keynodeType(body).isEmpty())
+        body.prepend(QStringLiteral("kbe_"));
+
+    if (!suffix.isNull())
+    {
+        const QString kind = nodeTypeKind(node->typeAlias());
+        if ((suffix == QLatin1Char('*') && kind == QLatin1String("relation")) ||
+            (suffix == QLatin1Char('\'') && kind == QLatin1String("role")) ||
+            (suffix == QLatin1Char('^') && kind == QLatin1String("group")))
+        {
+        }
+        else
+            suffix = QChar();
+    }
+
+    const QString suffixText = suffix.isNull() ? QString() : QString(suffix);
+    QString candidate = body + suffixText;
+    int counter = 2;
+    while (usedTokens.contains(candidate))
+        candidate = body + QStringLiteral("_%1").arg(counter++) + suffixText;
+    usedTokens.insert(candidate);
+    return candidate;
+}
+
 QString expressionFor(SCgObject *object, QSet<SCgObject*> &visiting,
                       QSet<SCgObject*> *referenced,
-                      const QHash<SCgNode*, QString> &nodeKeys, int depth = 0);
+                      const QHash<SCgNode*, QString> &nodeKeys,
+                      const QHash<SCgContour*, QString> &contourIds,
+                      const QHash<SCgPair*, QString> &pairAliases,
+                      int depth = 0,
+                      QList<SCgObject*> *coordinates = 0);
 
 QString pairExpression(SCgPair *pair, QSet<SCgObject*> &visiting,
                        QSet<SCgObject*> *referenced,
-                       const QHash<SCgNode*, QString> &nodeKeys, int depth)
+                       const QHash<SCgNode*, QString> &nodeKeys,
+                       const QHash<SCgContour*, QString> &contourIds,
+                       const QHash<SCgPair*, QString> &pairAliases,
+                       int depth, QList<SCgObject*> *coordinates)
 {
     if (!pair || depth > 32)
         return QStringLiteral("...");
@@ -1153,28 +1483,45 @@ QString pairExpression(SCgPair *pair, QSet<SCgObject*> &visiting,
 
     const PairOp op = pairOpForType(pair->typeAlias());
     const QString begin = expressionFor(pair->beginObject(), visiting,
-                                        referenced, nodeKeys, depth + 1);
+                                        referenced, nodeKeys, contourIds,
+                                        pairAliases, depth + 1, coordinates);
     const QString end = expressionFor(pair->endObject(), visiting,
-                                      referenced, nodeKeys, depth + 1);
+                                      referenced, nodeKeys, contourIds,
+                                      pairAliases, depth + 1, coordinates);
     visiting.remove(pair);
     return QStringLiteral("(%1 %2 %3)").arg(begin, op.op, end);
 }
 
 QString expressionFor(SCgObject *object, QSet<SCgObject*> &visiting,
                       QSet<SCgObject*> *referenced,
-                      const QHash<SCgNode*, QString> &nodeKeys, int depth)
+                      const QHash<SCgNode*, QString> &nodeKeys,
+                      const QHash<SCgContour*, QString> &contourIds,
+                      const QHash<SCgPair*, QString> &pairAliases,
+                      int depth, QList<SCgObject*> *coordinates)
 {
     if (!object)
         return QStringLiteral("...");
+    if (object->type() == SCgBus::Type)
+    {
+        SCgBus *bus = static_cast<SCgBus*>(object);
+        return expressionFor(bus->owner(), visiting, referenced, nodeKeys,
+                             contourIds, pairAliases, depth + 1, coordinates);
+    }
     if (object->type() == SCgNode::Type)
     {
         SCgNode *node = static_cast<SCgNode*>(object);
         const QString key = nodeKeys.value(node);
         if (!key.isEmpty())
+        {
+            if (coordinates)
+                coordinates->append(node);
             return key;
+        }
 
         if (node->idtfValue().trimmed().isEmpty())
         {
+            if (coordinates)
+                coordinates->append(node);
             SCgContent::ContInfo info;
             node->contentInfo(info);
             if (info.type != SCgContent::Empty)
@@ -1189,6 +1536,8 @@ QString expressionFor(SCgObject *object, QSet<SCgObject*> &visiting,
             }
             return QStringLiteral("...");
         }
+        if (coordinates)
+            coordinates->append(node);
         return node->idtfValue().trimmed();
     }
     if (object->type() == SCgPair::Type)
@@ -1196,71 +1545,24 @@ QString expressionFor(SCgObject *object, QSet<SCgObject*> &visiting,
         SCgPair *pair = static_cast<SCgPair*>(object);
         if (referenced)
             referenced->insert(pair);
-        return pairExpression(pair, visiting, referenced, nodeKeys, depth);
+        const QString alias = pairAliases.value(pair);
+        if (!alias.isEmpty())
+            return QLatin1Char('@') + alias;
+        return pairExpression(pair, visiting, referenced, nodeKeys,
+                              contourIds, pairAliases, depth, coordinates);
+    }
+    if (object->type() == SCgContour::Type)
+    {
+        SCgContour *contour = static_cast<SCgContour*>(object);
+        const QString id = contourIds.value(contour);
+        if (!id.isEmpty())
+        {
+            if (coordinates)
+                coordinates->append(contour);
+            return id;
+        }
     }
     return QStringLiteral("...");
-}
-
-bool isPlainScsNodeToken(SCgNode *node)
-{
-    if (!node)
-        return false;
-    const QString idtf = node->idtfValue();
-    if (idtf.isEmpty() || idtf != idtf.trimmed())
-        return false;
-    if (idtf == QLatin1String("...") || idtf == QLatin1String("kbe_contour"))
-        return false;
-    if (!keynodeType(idtf).isEmpty())
-        return false;
-
-    const QChar first = idtf.at(0);
-    if (first == QLatin1Char('@') || first == QLatin1Char('_') ||
-        first == QLatin1Char('.') || first == QLatin1Char('"') ||
-        first == QLatin1Char('[') || first == QLatin1Char('('))
-        return false;
-
-    static const QString forbidden = QStringLiteral(";|:()[]{}<>=/\\@#\"\n\r\t");
-    for (const QChar c : idtf)
-        if (forbidden.contains(c))
-            return false;
-
-    const QString type = node->typeAlias();
-    const bool defaultType = type.isEmpty() || type == QLatin1String(kDefaultNodeType);
-    if (!defaultType && typeToKeynode(type).isEmpty())
-        return false;
-
-    const QChar last = idtf.at(idtf.size() - 1);
-    if (last == QLatin1Char('*'))
-    {
-        if (type != QLatin1String("node/const/relation") &&
-            type != QLatin1String("node/var/relation"))
-            return false;
-    }
-    else if (last == QLatin1Char('\'') || last == QChar(0x2019))
-    {
-        if (type != QLatin1String("node/const/role") &&
-            type != QLatin1String("node/var/role"))
-            return false;
-    }
-    else if (last == QLatin1Char('^'))
-    {
-        if (type != QLatin1String("node/const/group") &&
-            type != QLatin1String("node/var/group"))
-            return false;
-    }
-    return true;
-}
-
-QString syntheticNodeToken(SCgNode *node, QSet<QString> &usedTokens)
-{
-    const QString base = QStringLiteral("kbe_node_%1")
-            .arg(node->uid().toString(QUuid::WithoutBraces).left(8));
-    QString candidate = base;
-    int suffix = 2;
-    while (usedTokens.contains(candidate))
-        candidate = QStringLiteral("%1_%2").arg(base).arg(suffix++);
-    usedTokens.insert(candidate);
-    return candidate;
 }
 
 QString formatCoordinateNumber(qreal value)
@@ -1275,34 +1577,51 @@ QString formatCoordinate(const QPointF &point)
                  formatCoordinateNumber(point.y()));
 }
 
-void collectCoordinateNodes(SCgObject *object, QSet<SCgObject*> &seen,
-                            QStringList &coordinates)
+void appendCoordinateObjects(const QList<SCgObject*> &objects,
+                             QList<SCgObject*> &expanded)
 {
-    if (!object || seen.contains(object))
-        return;
-    seen.insert(object);
-
-    if (object->type() == SCgNode::Type)
-        coordinates.append(formatCoordinate(object->scenePos()));
-    else if (object->type() == SCgPair::Type)
+    for (SCgObject *object : objects)
     {
-        SCgPair *pair = static_cast<SCgPair*>(object);
-        collectCoordinateNodes(pair->beginObject(), seen, coordinates);
-        collectCoordinateNodes(pair->endObject(), seen, coordinates);
+        if (!object)
+            continue;
+        if (object->type() == SCgBus::Type)
+        {
+            appendCoordinateObjects(QList<SCgObject*>()
+                                    << static_cast<SCgBus*>(object)->owner(),
+                                    expanded);
+        }
+        else if (object->type() == SCgPair::Type)
+        {
+            SCgPair *pair = static_cast<SCgPair*>(object);
+            appendCoordinateObjects(QList<SCgObject*>()
+                                    << pair->beginObject() << pair->endObject(),
+                                    expanded);
+        }
+        else if (object->type() == SCgNode::Type ||
+                 object->type() == SCgContour::Type)
+            expanded.append(object);
     }
-    else if (object->type() == SCgContour::Type)
-        coordinates.append(formatCoordinate(object->scenePos()));
 }
 
-QString coordinateComment(const QList<SCgObject*> &objects)
+QString coordinateComment(const QList<SCgObject*> &objects,
+                          const QString &extra = QString())
 {
+    QList<SCgObject*> expanded;
+    appendCoordinateObjects(objects, expanded);
     QStringList coordinates;
-    QSet<SCgObject*> seen;
-    for (SCgObject *object : objects)
-        collectCoordinateNodes(object, seen, coordinates);
-    if (coordinates.isEmpty())
+    for (SCgObject *object : expanded)
+        coordinates.append(formatCoordinate(object->scenePos()));
+    if (coordinates.isEmpty() && extra.isEmpty())
         return QString();
-    return QStringLiteral(" // kbe-coords ") + coordinates.join(QLatin1Char(';'));
+    QString comment = QStringLiteral(" // kbe-coords ");
+    comment += coordinates.join(QLatin1Char(';'));
+    if (!extra.isEmpty())
+    {
+        if (!coordinates.isEmpty())
+            comment += QLatin1Char(' ');
+        comment += extra;
+    }
+    return comment;
 }
 
 } // namespace
@@ -1351,9 +1670,6 @@ QString Converter::generate(SCgScene *scene)
     // merge or misparse (duplicates, empty/content nodes, leading/trailing
     // whitespace, punctuation) get a synthetic token plus a metadata comment.
     QSet<QString> usedTokens;
-    for (SCgNode *node : nodes)
-        usedTokens.insert(node->idtfValue().trimmed());
-
     QHash<SCgNode*, QString> nodeKeys;
     QSet<QString> plainUsed;
     for (SCgNode *node : nodes)
@@ -1364,11 +1680,16 @@ QString Converter::generate(SCgScene *scene)
             if (!plainUsed.contains(idtf))
             {
                 plainUsed.insert(idtf);
+                usedTokens.insert(idtf);
                 nodeKeys.insert(node, idtf);
-                continue;
             }
         }
-        nodeKeys.insert(node, syntheticNodeToken(node, usedTokens));
+    }
+    for (SCgNode *node : nodes)
+    {
+        if (nodeKeys.contains(node))
+            continue;
+        nodeKeys.insert(node, sanitizedNodeToken(node, usedTokens));
     }
 
     QHash<SCgContour*, QString> contourIds;
@@ -1388,48 +1709,78 @@ QString Converter::generate(SCgScene *scene)
     }
 
     QSet<SCgObject*> referencedPairs;
+    QHash<SCgPair*, int> pairRefCounts;
     for (SCgPair *pair : pairs)
     {
         if (pair->beginObject() && pair->beginObject()->type() == SCgPair::Type)
-            referencedPairs.insert(pair->beginObject());
+        {
+            SCgPair *inner = static_cast<SCgPair*>(pair->beginObject());
+            referencedPairs.insert(inner);
+            pairRefCounts[inner] += 1;
+        }
         if (pair->endObject() && pair->endObject()->type() == SCgPair::Type)
-            referencedPairs.insert(pair->endObject());
+        {
+            SCgPair *inner = static_cast<SCgPair*>(pair->endObject());
+            referencedPairs.insert(inner);
+            pairRefCounts[inner] += 1;
+        }
     }
+    // A compound pair referenced from several sentences has to be emitted
+    // once as an SCS alias; otherwise each occurrence would create a separate
+    // copy of the same arrow on import.
+    QHash<SCgPair*, QString> pairAliases;
+    int pairAliasIndex = 1;
+    for (SCgPair *pair : pairs)
+    {
+        if (pairRefCounts.value(pair) > 1)
+            pairAliases.insert(pair, QStringLiteral("kbe_pair_%1").arg(pairAliasIndex++));
+    }
+
+    const auto nodeNeedsMeta = [](SCgNode *node, const QString &key) -> bool {
+        if (key != node->idtfValue())
+            return true;
+        if (node->idtfValue().isEmpty())
+            return true;
+        if (!typeToKeynode(node->typeAlias()).isEmpty())
+        {
+            const QString content = encodeNodeContentMeta(node);
+            return !content.isEmpty();
+        }
+        return !equivalentNodeType(node->typeAlias(), QString::fromLatin1(kDefaultNodeType));
+    };
 
     QSet<SCgObject*> visiting;
     QStringList lines;
-    lines.append(QStringLiteral("// kbe-contours-managed"));
 
-    // Emit one metadata comment for every node.  Besides preserving UIDs and
-    // unusual identifiers, the comment carries the scene position so a SCS
-    // edit never sends vertices to default grid coordinates.
+    // Emit one definition line per node.  Metadata needed to preserve exact
+    // identifiers/contents is attached inline to that line, never as a block
+    // of comments at the top of the document.
     for (SCgNode *node : nodes)
     {
         const QString key = nodeKeys.value(node);
         if (key.isEmpty())
             continue;
+        QString keynode = typeToKeynode(node->typeAlias());
+        if (keynode.isEmpty())
+            keynode = QStringLiteral("sc_node");
 
-        const QPointF pos = node->scenePos();
-        // Build by concatenation: percent-encoded identifiers contain %XX,
-        // which QString::arg would misinterpret as placeholders.
-        QString line = QStringLiteral("// kbe-node ") +
-                encodeMetaValue(key) +
-                QStringLiteral(" uid=") +
-                node->uid().toString(QUuid::WithoutBraces) +
-                QStringLiteral(" idtf=") +
-                encodeMetaValue(node->idtfValue()) +
-                QStringLiteral(" type=") +
-                encodeMetaValue(node->typeAlias()) +
-                QStringLiteral(" x=") +
-                formatCoordinateNumber(pos.x()) +
-                QStringLiteral(" y=") +
-                formatCoordinateNumber(pos.y()) +
-                QStringLiteral(" idtf_pos=") +
-                QString::number(int(node->idtfPos()));
-        const QString content = encodeNodeContentMeta(node);
-        if (!content.isEmpty())
-            line += QStringLiteral(" content=") + content;
-        lines.append(line);
+        QString meta;
+        if (nodeNeedsMeta(node, key))
+        {
+            meta = QStringLiteral("kbe-node uid=") +
+                    node->uid().toString(QUuid::WithoutBraces) +
+                    QStringLiteral(" idtf=") +
+                    encodeMetaValue(node->idtfValue()) +
+                    QStringLiteral(" type=") +
+                    encodeMetaValue(node->typeAlias()) +
+                    QStringLiteral(" idtf_pos=") +
+                    QString::number(int(node->idtfPos()));
+            const QString content = encodeNodeContentMeta(node);
+            if (!content.isEmpty())
+                meta += QStringLiteral(" content=") + content;
+        }
+        lines.append(QStringLiteral("%1 <- %2;;").arg(key, keynode) +
+                     coordinateComment(QList<SCgObject*>() << node, meta));
     }
 
     for (SCgContour *contour : contours)
@@ -1437,21 +1788,19 @@ QString Converter::generate(SCgScene *scene)
         const QString id = contourIds.value(contour);
         QStringList points;
         for (const QPointF &point : contour->scenePoints())
-            points.append(QStringLiteral("%1,%2")
-                          .arg(point.x(), 0, 'g', 12)
-                          .arg(point.y(), 0, 'g', 12));
+            points.append(formatCoordinate(point));
 
-        const QPointF contourPos = contour->scenePos();
-        lines.append(QStringLiteral("// kbe-contour %1 points=%2 color=%3 back=%4 uid=%5 x=%6 y=%7")
-                     .arg(id,
-                          points.join(QLatin1Char(';')),
-                          contour->color().name(QColor::HexArgb),
-                          contour->colorBack().name(QColor::HexArgb),
-                          contour->uid().toString(QUuid::WithoutBraces),
-                          formatCoordinateNumber(contourPos.x()),
-                          formatCoordinateNumber(contourPos.y())));
+        const QString contourMeta = QStringLiteral("kbe-contour points=") +
+                points.join(QLatin1Char(';')) +
+                QStringLiteral(" color=") +
+                contour->color().name(QColor::HexArgb) +
+                QStringLiteral(" back=") +
+                contour->colorBack().name(QColor::HexArgb) +
+                QStringLiteral(" uid=") +
+                contour->uid().toString(QUuid::WithoutBraces);
         lines.append(QStringLiteral("%1 <- kbe_contour;;").arg(id) +
-                     coordinateComment(QList<SCgObject*>() << contour));
+                     coordinateComment(QList<SCgObject*>() << contour,
+                                       contourMeta));
 
         for (QGraphicsItem *childItem : contour->childItems())
         {
@@ -1460,28 +1809,43 @@ QString Converter::generate(SCgScene *scene)
             SCgObject *child = static_cast<SCgObject*>(childItem);
             if (child->isDead() || child == contour)
                 continue;
-            if (child->type() == SCgBus::Type)
+            if (child->type() == SCgBus::Type ||
+                child->type() == SCgPair::Type)
                 continue;
 
+            QList<SCgObject*> membershipCoordinates;
+            membershipCoordinates << contour;
             QString childExpression;
             if (child->type() == SCgContour::Type)
+            {
                 childExpression = contourIds.value(static_cast<SCgContour*>(child));
+                membershipCoordinates << child;
+            }
             else
+            {
+                visiting.clear();
                 childExpression = expressionFor(child, visiting, &referencedPairs,
-                                                nodeKeys);
+                                                nodeKeys, contourIds, pairAliases, 0,
+                                                &membershipCoordinates);
+            }
             if (!childExpression.isEmpty())
                 lines.append(QStringLiteral("%1 -> %2;;").arg(id, childExpression) +
-                             coordinateComment(QList<SCgObject*>() << child));
+                             coordinateComment(membershipCoordinates));
         }
     }
 
-    for (SCgNode *node : nodes)
+    for (SCgPair *pair : pairs)
     {
-        const QString keynode = typeToKeynode(node->typeAlias());
-        if (!keynode.isEmpty())
-            lines.append(QStringLiteral("%1 <- %2;;")
-                         .arg(nodeKeys.value(node), keynode) +
-                         coordinateComment(QList<SCgObject*>() << node));
+        const QString alias = pairAliases.value(pair);
+        if (alias.isEmpty())
+            continue;
+        QList<SCgObject*> aliasCoordinates;
+        visiting.clear();
+        const QString expression = pairExpression(pair, visiting, &referencedPairs,
+                                                  nodeKeys, contourIds, pairAliases,
+                                                  0, &aliasCoordinates);
+        lines.append(QStringLiteral("@%1 = %2;;").arg(alias, expression) +
+                     coordinateComment(aliasCoordinates));
     }
 
     const auto endpoint = [](SCgObject *object) -> SCgObject* {
@@ -1494,26 +1858,26 @@ QString Converter::generate(SCgScene *scene)
     {
         if (referencedPairs.contains(pair))
             continue;
+        if (pairAliases.contains(pair))
+            continue;
         SCgObject *beginObject = endpoint(pair->beginObject());
         SCgObject *endObject = endpoint(pair->endObject());
         if (!beginObject || !endObject || beginObject == endObject)
             continue;
-        if (beginObject->type() == SCgContour::Type ||
-            endObject->type() == SCgContour::Type)
-            continue;
 
         const PairOp op = pairOpForType(pair->typeAlias());
+        QList<SCgObject*> pairCoordinates;
         visiting.clear();
         const QString begin = expressionFor(beginObject, visiting,
-                                            &referencedPairs, nodeKeys);
+                                            &referencedPairs, nodeKeys, contourIds,
+                                            pairAliases, 0, &pairCoordinates);
+        visiting.clear();
         const QString end = expressionFor(endObject, visiting,
-                                          &referencedPairs, nodeKeys);
+                                          &referencedPairs, nodeKeys, contourIds,
+                                          pairAliases, 0, &pairCoordinates);
         lines.append(QStringLiteral("%1 %2 %3;;").arg(begin, op.op, end) +
-                     coordinateComment(QList<SCgObject*>() << beginObject << endObject));
+                     coordinateComment(pairCoordinates));
     }
-
-    // Pairs referenced as compound endpoints are emitted in the sentence that
-    // uses them; nothing else to do here.
 
     if (lines.isEmpty())
         return QString();
@@ -1533,6 +1897,7 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
     QHash<QString, SCgNode*> oldNodesByUid;
     QSet<SCgNode*> usedNodes;
     QList<SCgNode*> oldAnonymous;
+    QHash<SCgNode*, QPointF> oldNodePositions;
 
     for (QGraphicsItem *item : scene->items())
     {
@@ -1541,6 +1906,7 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
         SCgNode *node = static_cast<SCgNode*>(item);
         if (node->isDead())
             continue;
+        oldNodePositions.insert(node, node->scenePos());
         if (!node->uid().isNull())
             oldNodesByUid.insert(node->uid().toString(QUuid::WithoutBraces), node);
         if (!node->idtfValue().trimmed().isEmpty())
@@ -1631,22 +1997,30 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
 
         const bool hadIdtf = !node->idtfValue().trimmed().isEmpty();
         node->setIdtfValue(spec.idtf);
+        QString desiredType = spec.typeAlias.isEmpty()
+                ? QString::fromLatin1(kDefaultNodeType) : spec.typeAlias;
+        if (spec.hasMeta && !spec.metaTypeAlias.isEmpty())
+        {
+            const QString metaKeynode = typeToKeynode(spec.metaTypeAlias);
+            const QString metaCanonical = metaKeynode.isEmpty()
+                    ? QString() : keynodeType(metaKeynode);
+            if (!spec.typeSpecified || metaCanonical.isEmpty() ||
+                equivalentNodeType(spec.typeAlias, metaCanonical))
+                desiredType = spec.metaTypeAlias;
+        }
         if (matchedOld && spec.hasMeta && !spec.typeSpecified)
         {
-            // Keep the existing type; unrepresentable legacy aliases are
-            // not encoded as SCS keynodes.
+            // Keep the existing type when no SCS type sentence was written.
         }
-        else if (!matchedOld && spec.hasMeta && !spec.typeSpecified &&
-                 !spec.metaTypeAlias.isEmpty())
+        else if (matchedOld && spec.typeSpecified &&
+                 equivalentNodeType(node->typeAlias(), desiredType))
         {
-            node->setTypeAlias(spec.metaTypeAlias);
+            // Preserve the exact legacy alias (for example
+            // node/const/perm/struct) when SCS cannot distinguish it from
+            // the equivalent canonical keynode alias.
         }
         else
-        {
-            node->setTypeAlias(spec.typeAlias.isEmpty()
-                               ? QString::fromLatin1(kDefaultNodeType)
-                               : spec.typeAlias);
-        }
+            node->setTypeAlias(desiredType);
 
         if (spec.hasContent)
         {
@@ -1692,6 +2066,63 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
         usedNodes.remove(node);
     }
 
+    // Contours are represented as structure-like nodes with membership
+    // edges.  Reuse existing contours by UID/idtf so their geometry and
+    // nesting survive an SCS edit; otherwise create them from the metadata.
+    QHash<QString, SCgContour*> contoursByKey;
+    QSet<SCgContour*> usedContours;
+    QList<SCgContour*> oldContours;
+    QHash<QString, SCgContour*> oldContoursByUid;
+    QHash<QString, SCgContour*> oldContoursByIdtf;
+
+    for (QGraphicsItem *item : scene->items())
+    {
+        if (!item || item->type() != SCgContour::Type)
+            continue;
+        SCgContour *contour = static_cast<SCgContour*>(item);
+        if (contour->isDead())
+            continue;
+        oldContours.append(contour);
+        oldContoursByUid.insert(contour->uid().toString(QUuid::WithoutBraces), contour);
+        if (!contour->idtfValue().trimmed().isEmpty())
+            oldContoursByIdtf.insert(contour->idtfValue(), contour);
+    }
+
+    for (const ContourSpec &spec : document.contours)
+    {
+        SCgContour *contour = 0;
+        if (!spec.uid.isEmpty())
+            contour = oldContoursByUid.value(spec.uid, 0);
+        if (!contour && !spec.idtf.isEmpty())
+            contour = oldContoursByIdtf.value(spec.idtf, 0);
+
+        if (!contour)
+        {
+            QVector<QPointF> points = spec.points;
+            if (points.size() < 3)
+            {
+                points << QPointF(-80, -60) << QPointF(80, -60)
+                       << QPointF(80, 60) << QPointF(-80, 60);
+            }
+            contour = scene->createSCgContour(points);
+        }
+        else if (spec.hasPoints && spec.points.size() >= 3)
+            contour->setPoints(spec.points);
+
+        if (!spec.uid.isEmpty())
+            contour->setUid(QUuid(spec.uid));
+        contour->setIdtfValue(spec.idtf);
+        const QColor color(spec.color);
+        if (color.isValid())
+            contour->setColor(color);
+        const QColor colorBack(spec.colorBack);
+        if (colorBack.isValid())
+            contour->setColorBack(colorBack);
+
+        contoursByKey.insert(spec.key, contour);
+        usedContours.insert(contour);
+    }
+
     QHash<QString, SCgPair*> pairsByKey;
     QSet<SCgPair*> usedPairs;
     for (QGraphicsItem *item : scene->items())
@@ -1727,6 +2158,8 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
     {
         if (nodesByKey.contains(key))
             return nodesByKey.value(key);
+        if (contoursByKey.contains(key))
+            return contoursByKey.value(key);
         if (pairsByKey.contains(key))
             return pairsByKey.value(key);
         if (!document.pairIndex.contains(key))
@@ -1796,63 +2229,6 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
                 *error = why;
             return false;
         }
-    }
-
-    // Contours are represented as structure-like nodes with membership
-    // edges.  Reuse existing contours by UID/idtf so their geometry and
-    // nesting survive an SCS edit; otherwise create them from the metadata.
-    QHash<QString, SCgContour*> contoursByKey;
-    QSet<SCgContour*> usedContours;
-    QList<SCgContour*> oldContours;
-    QHash<QString, SCgContour*> oldContoursByUid;
-    QHash<QString, SCgContour*> oldContoursByIdtf;
-
-    for (QGraphicsItem *item : scene->items())
-    {
-        if (!item || item->type() != SCgContour::Type)
-            continue;
-        SCgContour *contour = static_cast<SCgContour*>(item);
-        if (contour->isDead())
-            continue;
-        oldContours.append(contour);
-        oldContoursByUid.insert(contour->uid().toString(QUuid::WithoutBraces), contour);
-        if (!contour->idtfValue().trimmed().isEmpty())
-            oldContoursByIdtf.insert(contour->idtfValue(), contour);
-    }
-
-    for (const ContourSpec &spec : document.contours)
-    {
-        SCgContour *contour = 0;
-        if (!spec.uid.isEmpty())
-            contour = oldContoursByUid.value(spec.uid, 0);
-        if (!contour && !spec.idtf.isEmpty())
-            contour = oldContoursByIdtf.value(spec.idtf, 0);
-
-        if (!contour)
-        {
-            QVector<QPointF> points = spec.points;
-            if (points.size() < 3)
-            {
-                points << QPointF(-80, -60) << QPointF(80, -60)
-                       << QPointF(80, 60) << QPointF(-80, 60);
-            }
-            contour = scene->createSCgContour(points);
-        }
-        else if (spec.hasPoints && spec.points.size() >= 3)
-            contour->setPoints(spec.points);
-
-        if (!spec.uid.isEmpty())
-            contour->setUid(QUuid(spec.uid));
-        contour->setIdtfValue(spec.idtf);
-        const QColor color(spec.color);
-        if (color.isValid())
-            contour->setColor(color);
-        const QColor colorBack(spec.colorBack);
-        if (colorBack.isValid())
-            contour->setColorBack(colorBack);
-
-        contoursByKey.insert(spec.key, contour);
-        usedContours.insert(contour);
     }
 
     // Detach old children before rebuilding membership; otherwise a contour
@@ -1936,9 +2312,11 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
 
     scene->normalizeContourHierarchy();
 
-    // Restore node coordinates from the per-node metadata comments.  This is
-    // what makes ordinary SCS edits layout-safe; documents without these
-    // comments still keep positions for nodes that can be matched by UID/idtf.
+    // Restore node coordinates.  Inline `// kbe-coords` comments are the
+    // primary source of truth; legacy `// kbe-node ... x= y=` metadata is
+    // still understood when present.  When the same node is listed on several
+    // lines and the user edited one of them, prefer the occurrence that
+    // differs from the current scene position so both edits and reverts work.
     for (const NodeSpec &spec : document.nodes)
     {
         SCgNode *node = nodesByKey.value(spec.key, 0);
@@ -1946,13 +2324,105 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error)
             continue;
         if (spec.hasIdtfPos && spec.idtfPos >= 0 && spec.idtfPos <= 5)
             node->setIdtfPos(SCgNode::IdentifierPosition(spec.idtfPos));
-        if (spec.hasPosition)
+
+        bool hasTarget = false;
+        QPointF target;
+        if (!spec.coordinateOccurrences.isEmpty())
+        {
+            if (oldNodePositions.contains(node))
+            {
+                const QPointF current = oldNodePositions.value(node);
+                for (const QPointF &point : spec.coordinateOccurrences)
+                {
+                    if (QLineF(point, current).length() > 0.01)
+                    {
+                        target = point;
+                        hasTarget = true;
+                        break;
+                    }
+                }
+                if (!hasTarget)
+                {
+                    target = spec.coordinateOccurrences.first();
+                    hasTarget = true;
+                }
+            }
+            else
+            {
+                target = spec.coordinateOccurrences.first();
+                hasTarget = true;
+            }
+        }
+        else if (spec.hasPosition)
+        {
+            target = spec.position;
+            hasTarget = true;
+        }
+
+        if (hasTarget)
         {
             QGraphicsItem *parent = node->parentItem();
             if (parent && parent->type() == SCgContour::Type)
-                node->setPos(parent->mapFromScene(spec.position));
+                node->setPos(parent->mapFromScene(target));
             else
-                node->setPos(spec.position);
+                node->setPos(target);
+        }
+    }
+
+    // Contour membership in SCS lists nodes and nested contours; pairs are
+    // emitted once in their own sentence.  Re-attach pair children to the
+    // smallest contour that geometrically contains them, preserving the
+    // original grouping without duplicating arrow expressions in the text.
+    QList<SCgContour*> liveContours;
+    QHash<SCgContour*, QPolygonF> contourPolygons;
+    for (QGraphicsItem *item : scene->items())
+    {
+        if (!item || item->type() != SCgContour::Type)
+            continue;
+        SCgContour *contour = static_cast<SCgContour*>(item);
+        if (contour->isDead() || contour->scenePoints().size() < 3)
+            continue;
+        liveContours.append(contour);
+        contourPolygons.insert(contour, QPolygonF(contour->scenePoints()));
+    }
+    if (!liveContours.isEmpty())
+    {
+        for (QGraphicsItem *item : scene->items())
+        {
+            if (!item || item->type() != SCgPair::Type)
+                continue;
+            SCgPair *pair = static_cast<SCgPair*>(item);
+            if (pair->isDead())
+                continue;
+            QVector<QPointF> geometry = pair->scenePoints();
+            if (geometry.isEmpty())
+                geometry.append(pair->scenePos());
+            SCgContour *best = 0;
+            qreal bestArea = 0;
+            for (SCgContour *contour : liveContours)
+            {
+                const QPolygonF polygon = contourPolygons.value(contour);
+                bool inside = true;
+                for (const QPointF &point : geometry)
+                {
+                    if (!polygon.containsPoint(point, Qt::OddEvenFill))
+                    {
+                        inside = false;
+                        break;
+                    }
+                }
+                if (!inside)
+                    continue;
+                const QRectF bounds = polygon.boundingRect();
+                const qreal area = qAbs(bounds.width() * bounds.height());
+                if (!best || area < bestArea)
+                {
+                    best = contour;
+                    bestArea = area;
+                }
+            }
+            if (best)
+                pair->setParentItem(best);
         }
     }
 

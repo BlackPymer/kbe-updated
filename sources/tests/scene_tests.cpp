@@ -444,10 +444,10 @@ static void testScsBlankLinesKeepLayout()
     scene.createSCgPair(b, c, QVector<QPointF>());
 
     const QString original = Scs::Converter::generate(&scene);
-    CHECK(original.contains(QStringLiteral("// kbe-node blank_a")),
-          "every node must have a coordinate metadata comment");
-    CHECK(original.contains(QStringLiteral("x=120 y=90")),
-          "node metadata must include scene coordinates");
+    CHECK(!original.contains(QStringLiteral("// kbe-node")),
+          "node metadata must not be emitted as a leading comment block");
+    CHECK(!original.trimmed().startsWith(QStringLiteral("//")),
+          "generated SCS must start with a real sentence");
     CHECK(original.contains(QStringLiteral("// kbe-coords 120,90")),
           "each SCS statement must list the coordinates of its vertices");
     QStringList variants;
@@ -522,8 +522,8 @@ static void testScsTripleCoordinateComments()
     QString error;
     CHECK(Scs::Converter::apply(&scene, document, &error), "attribute SCS must apply");
     const QString text = Scs::Converter::generate(&scene);
-    CHECK(text.contains(QStringLiteral("x=")) && text.contains(QStringLiteral("y=")),
-          "generated SCS must contain node coordinates");
+    CHECK(text.contains(QStringLiteral("// kbe-coords ")),
+          "generated SCS must contain inline coordinate comments");
     bool foundThree = false;
     const QStringList lines = text.split(QLatin1Char('\n'));
     for (const QString &line : lines)
@@ -541,6 +541,108 @@ static void testScsTripleCoordinateComments()
         }
     }
     CHECK(foundThree, "a line with three objects must list three coordinate pairs");
+}
+
+static void testScsReadableContoursAndCoordinateEditRevert()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+
+    SCgNode *account = scene.createSCgNode(QPointF(100, 100));
+    account->setIdtfValue(QStringLiteral("bank account"));
+    account->setTypeAlias("node/const/perm/group");
+    SCgNode *client = scene.createSCgNode(QPointF(320, 140));
+    client->setIdtfValue(QStringLiteral("client name"));
+    client->setTypeAlias("node/const/perm/group");
+
+    QVector<QPointF> contourPoints;
+    contourPoints << QPointF(40, 40) << QPointF(420, 40)
+                  << QPointF(420, 240) << QPointF(40, 240);
+    SCgContour *zone = scene.createSCgContour(contourPoints);
+    zone->setIdtfValue(QStringLiteral("zone"));
+    account->setParentItem(zone);
+    client->setParentItem(zone);
+    scene.createSCgPair(account, client, QVector<QPointF>());
+
+    // Parent contour transforms child coordinates; use scene positions in the
+    // expectations below.
+    const QPointF accountPos = account->scenePos();
+    const QPointF clientPos = client->scenePos();
+
+    const QString text = Scs::Converter::generate(&scene);
+    CHECK(!text.startsWith(QStringLiteral("//")),
+          "SCS must not begin with a metadata comment block");
+    CHECK(!text.contains(QStringLiteral("kbe_node_")),
+          "named nodes must use readable tokens instead of opaque ids");
+    CHECK(text.contains(QStringLiteral("bank_account <- sc_node_class;;")),
+          "sanitized node names must stay readable in type definitions");
+    CHECK(text.contains(QStringLiteral("zone <- kbe_contour;;")),
+          "contour declaration must stay readable");
+    CHECK(text.contains(QStringLiteral("zone -> bank_account;;")),
+          "contour membership must use readable vertex names");
+
+    const QString accountCoord = QStringLiteral("%1,%2")
+            .arg(QString::number(accountPos.x(), 'g', 12),
+                 QString::number(accountPos.y(), 'g', 12));
+    const QString clientCoord = QStringLiteral("%1,%2")
+            .arg(QString::number(clientPos.x(), 'g', 12),
+                 QString::number(clientPos.y(), 'g', 12));
+    CHECK(text.contains(QStringLiteral("// kbe-coords %1").arg(accountCoord)),
+          "node definition line must list its coordinates");
+    CHECK(text.contains(clientCoord),
+          "all scene vertices must have coordinates in the inline comments");
+
+    int expectedNodes = 0, expectedPairs = 0, expectedContours = 0;
+    for (QGraphicsItem *item : scene.items())
+    {
+        if (!item) continue;
+        if (item->type() == SCgNode::Type) ++expectedNodes;
+        else if (item->type() == SCgPair::Type) ++expectedPairs;
+        else if (item->type() == SCgContour::Type) ++expectedContours;
+    }
+
+    // Edit one coordinate occurrence, apply, then change it back exactly.
+    QString edited = text;
+    const QString marker = QStringLiteral("// kbe-coords ") + accountCoord;
+    const int markerPos = edited.indexOf(marker);
+    CHECK(markerPos >= 0, "account coordinate marker must exist");
+    const QPointF moved(250, 210);
+    const QString movedCoord = QStringLiteral("%1,%2")
+            .arg(QString::number(moved.x(), 'g', 12),
+                 QString::number(moved.y(), 'g', 12));
+    edited.replace(markerPos, marker.size(),
+                   QStringLiteral("// kbe-coords ") + movedCoord);
+
+    const Scs::Document editedDoc = Scs::Converter::parse(edited);
+    CHECK(editedDoc.errors.isEmpty(), "edited coordinate comment must parse");
+    QString error;
+    CHECK(Scs::Converter::apply(&scene, editedDoc, &error),
+          qPrintable(QString("edited SCS apply failed: %1").arg(error)));
+    CHECK(pointsClose(account->scenePos(), moved, 0.05),
+          "editing an inline coordinate must move the corresponding node");
+
+    const QString revertDir = QString();
+    Q_UNUSED(revertDir);
+    const Scs::Document originalDoc = Scs::Converter::parse(text);
+    CHECK(originalDoc.errors.isEmpty(), "reverted coordinate comment must parse");
+    CHECK(Scs::Converter::apply(&scene, originalDoc, &error),
+          qPrintable(QString("reverted SCS apply failed: %1").arg(error)));
+    CHECK(pointsClose(account->scenePos(), accountPos, 0.05),
+          "changing a coordinate back must restore the original layout");
+    CHECK(pointsClose(client->scenePos(), clientPos, 0.05),
+          "other vertices must not move after an edit and revert");
+
+    int nodes = 0, pairs = 0, contours = 0;
+    for (QGraphicsItem *item : scene.items())
+    {
+        if (!item) continue;
+        if (item->type() == SCgNode::Type) ++nodes;
+        else if (item->type() == SCgPair::Type) ++pairs;
+        else if (item->type() == SCgContour::Type) ++contours;
+    }
+    CHECK(nodes == expectedNodes && pairs == expectedPairs &&
+          contours == expectedContours,
+          "editing and reverting coordinates must not duplicate graph objects");
 }
 
 static void testScsEdgeKindsAndSuffixes()
@@ -655,8 +757,10 @@ static void testScsPreservesContours()
     const QVector<QPointF> innerPoints = inner->scenePoints();
 
     const QString text = Scs::Converter::generate(&scene);
-    CHECK(text.contains("kbe-contours-managed"),
-          "generated SCS must mark contour support");
+    CHECK(!text.contains("kbe-contours-managed"),
+          "generated SCS must not emit a leading contour metadata header");
+    CHECK(!text.startsWith("//"),
+          "generated SCS must start with a statement, not comments");
     CHECK(text.contains("<- kbe_contour;;") &&
           text.contains("-> inner_node;;") &&
           text.contains("-> outer_node;;"),
@@ -999,8 +1103,8 @@ static void testScsPreservesDuplicateAndSpecialNodes()
     scene.createSCgPair(dup1, anon2, QVector<QPointF>());
 
     const QString text = Scs::Converter::generate(&scene);
-    CHECK(text.contains(QStringLiteral("// kbe-node")),
-          "duplicate/special nodes must get stable metadata comments");
+    CHECK(text.contains(QStringLiteral("kbe-node ")),
+          "duplicate/special nodes must get stable inline metadata");
     CHECK(text.contains(QStringLiteral("isolated_node <- sc_node;;")),
           "isolated default nodes must still be declared in SCS");
     const Scs::Document document = Scs::Converter::parse(text);
@@ -1106,6 +1210,7 @@ int main(int argc, char *argv[])
     testScsBlankLinesKeepLayout();
     testNestedContourGeometryRepairsParenting();
     testScsTripleCoordinateComments();
+    testScsReadableContoursAndCoordinateEditRevert();
     testScsEdgeKindsAndSuffixes();
     testArrowToEdgeUsesMiddle();
     testScsPreservesContours();

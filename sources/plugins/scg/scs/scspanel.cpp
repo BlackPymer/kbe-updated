@@ -5,6 +5,7 @@
  */
 
 #include "scspanel.h"
+#include "scsconverter.h"
 
 #include <QFontDatabase>
 #include <QFontMetrics>
@@ -341,6 +342,11 @@ bool SCgScsPanel::editorHasFocus() const
     return mEditor && mEditor->hasFocus();
 }
 
+bool SCgScsPanel::hasPendingEdit() const
+{
+    return mTimer && mTimer->isActive();
+}
+
 void SCgScsPanel::clearCoordinateHighlight(bool notify)
 {
     if (!mEditor)
@@ -363,28 +369,40 @@ void SCgScsPanel::onCursorPositionChanged()
     const QString marker = QStringLiteral("// kbe-coords ");
     const int markerIndex = line.indexOf(marker);
     const int start = markerIndex >= 0 ? markerIndex + marker.size() : -1;
-
-    QString coordinate;
-    if (start >= 0 && column >= start && column <= line.size())
+    int coordsEnd = -1;
+    if (start >= 0)
     {
-        int segStart = start;
-        while (segStart <= line.size())
-        {
-            int sep = line.indexOf(QLatin1Char(';'), segStart);
-            if (sep < 0)
-                sep = line.size();
-            if (column >= segStart && column <= sep)
-            {
-                coordinate = line.mid(segStart, sep - segStart).trimmed();
-                break;
-            }
-            if (sep >= line.size())
-                break;
-            segStart = sep + 1;
-        }
+        coordsEnd = start;
+        while (coordsEnd < line.size() && !line.at(coordsEnd).isSpace())
+            ++coordsEnd;
     }
 
-    if (coordinate.isEmpty())
+    QString coordinate;
+    int coordinateIndex = -1;
+    if (start >= 0 && column >= start && column <= coordsEnd)
+    {
+        int semicolonCount = 0;
+        for (int i = start; i < column && i < coordsEnd; ++i)
+            if (line.at(i) == QLatin1Char(';'))
+                ++semicolonCount;
+        coordinateIndex = semicolonCount;
+        int segStart = start;
+        int seen = 0;
+        int i = start;
+        for (; i < coordsEnd; ++i)
+        {
+            if (line.at(i) == QLatin1Char(';'))
+            {
+                if (seen == coordinateIndex)
+                    break;
+                ++seen;
+                segStart = i + 1;
+            }
+        }
+        coordinate = line.mid(segStart, i - segStart).trimmed();
+    }
+
+    if (coordinate.isEmpty() || coordinateIndex < 0)
     {
         clearCoordinateHighlight(true);
         return;
@@ -400,77 +418,50 @@ void SCgScsPanel::onCursorPositionChanged()
         return;
     }
 
-    const QString key = QStringLiteral("%1,%2")
-            .arg(QString::number(x, 'g', 12), QString::number(y, 'g', 12));
-    const QString text = mEditor->toPlainText();
-    if (text != mCoordinateTokenText)
+    // Match the coordinate pair with the corresponding object token in the
+    // statement by textual order.  This keeps the highlight accurate for
+    // lines with three or more objects without needing metadata comments.
+    const QString code = line.left(markerIndex);
+    struct TokenSpan { int start; int length; };
+    QList<TokenSpan> spans;
+    for (int i = 0; i < code.size(); ++i)
     {
-        mCoordinateTokenText = text;
-        mCoordinateTokens.clear();
-        const QStringList lines = text.split(QLatin1Char('\n'));
-        for (const QString &rawLine : lines)
+        const QChar c = code.at(i);
+        if (!(c.isLetterOrNumber() || c == QLatin1Char('_')))
+            continue;
+        const int tokenStart = i;
+        while (i < code.size() &&
+               (code.at(i).isLetterOrNumber() || code.at(i) == QLatin1Char('_')))
+            ++i;
+        if (i < code.size())
         {
-            const QString trimmed = rawLine.trimmed();
-            if (!trimmed.startsWith(QLatin1String("// kbe-node ")) &&
-                !trimmed.startsWith(QLatin1String("// kbe-contour ")))
-                continue;
-            const QStringList tokens = trimmed.mid(2).split(
-                        QRegularExpression(QStringLiteral("\\s+")),
-                        QString::SkipEmptyParts);
-            if (tokens.size() < 2)
-                continue;
-            QString token = tokens.at(1);
-            if (tokens.at(0) == QLatin1String("kbe-node"))
-                token = QUrl::fromPercentEncoding(token.toUtf8());
-            QString xs, ys;
-            for (int i = 2; i < tokens.size(); ++i)
-            {
-                if (tokens.at(i).startsWith(QLatin1String("x=")))
-                    xs = tokens.at(i).mid(2);
-                else if (tokens.at(i).startsWith(QLatin1String("y=")))
-                    ys = tokens.at(i).mid(2);
-            }
-            if (!xs.isEmpty() && !ys.isEmpty())
-                mCoordinateTokens.insert(xs + QLatin1Char(',') + ys, token);
+            const QChar suffix = code.at(i);
+            if (suffix == QLatin1Char('*') || suffix == QLatin1Char('\'') ||
+                suffix == QLatin1Char('^'))
+                ++i;
         }
+        const QString token = code.mid(tokenStart, i - tokenStart);
+        if (tokenStart > 0 && code.at(tokenStart - 1) == QLatin1Char('@'))
+            continue; // alias reference, not an object token
+        if (token == QLatin1String("kbe_contour"))
+            continue;
+        if (!Scs::Converter::keynodeToTypeAlias(token).isEmpty())
+            continue;
+        spans.append(TokenSpan{tokenStart, token.size()});
     }
 
-    const QString token = mCoordinateTokens.value(key);
     QList<QTextEdit::ExtraSelection> selections;
-    if (!token.isEmpty())
+    if (coordinateIndex < spans.size())
     {
-        const QString statement = line.left(markerIndex);
-        const auto isWordChar = [](QChar c) {
-            return c.isLetterOrNumber() || c == QLatin1Char('_');
-        };
-        int found = -1;
-        int from = 0;
-        while (from <= statement.size())
-        {
-            const int pos = statement.indexOf(token, from);
-            if (pos < 0)
-                break;
-            const bool leftOk = pos == 0 || !isWordChar(statement.at(pos - 1));
-            const int after = pos + token.size();
-            const bool rightOk = after >= statement.size() || !isWordChar(statement.at(after));
-            if (leftOk && rightOk)
-            {
-                found = pos;
-                break;
-            }
-            from = pos + 1;
-        }
-        if (found >= 0)
-        {
-            QTextEdit::ExtraSelection selection;
-            selection.cursor = QTextCursor(mEditor->document());
-            selection.cursor.setPosition(block.position() + found);
-            selection.cursor.setPosition(block.position() + found + token.size(),
-                                         QTextCursor::KeepAnchor);
-            selection.format.setBackground(QColor(255, 196, 0, 150));
-            selection.format.setForeground(QColor("#101418"));
-            selections.append(selection);
-        }
+        const TokenSpan span = spans.at(coordinateIndex);
+        QTextEdit::ExtraSelection selection;
+        selection.cursor = QTextCursor(mEditor->document());
+        selection.cursor.setPosition(block.position() + span.start);
+        selection.cursor.setPosition(block.position() + span.start + span.length,
+                                     QTextCursor::KeepAnchor);
+        selection.format.setBackground(QColor(255, 196, 0, 150));
+        selection.format.setForeground(QColor("#101418"));
+        selections.append(selection);
     }
     mEditor->setExtraSelections(selections);
     mCoordinateHighlightActive = true;

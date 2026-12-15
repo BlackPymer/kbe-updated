@@ -224,17 +224,21 @@ def checksum_asset(assets: list, asset: dict) -> dict | None:
 
 
 def download(url: str, destination: Path, token: str | None,
-             label: str) -> int:
+             label: str, progress=None) -> int:
     try:
         with http_open(url, token) as response, open(destination, "wb") as out:
             total = int(response.headers.get("Content-Length") or 0)
             done = 0
+            if progress is not None:
+                progress(0, total)
             while True:
                 chunk = response.read(256 * 1024)
                 if not chunk:
                     break
                 out.write(chunk)
                 done += len(chunk)
+                if progress is not None:
+                    progress(done, total)
                 if total and sys.stderr.isatty():
                     percent = min(100, done * 100 // total)
                     print("\r%s %3d%%" % (label, percent),
@@ -612,11 +616,17 @@ def main() -> int:
                     print("Cancelled.")
                     return 0
 
-            report_progress("downloading", asset["name"])
+            report_progress("downloading", asset["name"] + " 0 0 0")
             archive = temp_dir / asset["name"]
             print("Downloading " + asset["browser_download_url"])
+
+            def on_download(done: int, total: int) -> None:
+                percent = min(100, done * 100 // total) if total > 0 else 0
+                report_progress("downloading", "%s %d %d %d" % (
+                    asset["name"], percent, done, total))
+
             size = download(asset["browser_download_url"], archive, token,
-                            asset["name"])
+                            asset["name"], on_download)
             expected_size = int(asset.get("size") or 0)
             if expected_size and size != expected_size:
                 die("size mismatch: expected %d bytes, got %d" %
@@ -624,6 +634,7 @@ def main() -> int:
 
             checksum = checksum_asset(assets, asset)
             if checksum:
+                report_progress("verifying", asset["name"])
                 checksum_path = temp_dir / checksum["name"]
                 download(checksum["browser_download_url"], checksum_path,
                          token, checksum["name"])

@@ -4,19 +4,26 @@
 
 ### Added
 
-* SCS comments now record the scene coordinates of every node
-  (`// kbe-node ... x= y= idtf_pos=`) and each generated statement gets an
-  inline `// kbe-coords ...` comment.  Coordinates are read back on import,
-  so ordinary SCS edits no longer move vertices to the default grid.
+* Every generated SCS sentence now carries an inline `// kbe-coords ...`
+  comment with its vertex coordinates; coordinates are read back on import,
+  so ordinary SCS edits (including edit-and-revert) keep the exact layout.
+  There is no leading block of metadata comments: extra node metadata is
+  attached inline only when needed.  Named vertices keep readable tokens
+  instead of opaque `kbe_node_*` ids, contours stay readable, and compound
+  edges are emitted once (using `@alias` for shared inner edges).
 * Placing the SCS cursor on a coordinate inside `// kbe-coords` highlights
   the corresponding object on the canvas and the related token in the SCS
   line, including statements that mention three or more objects.
 * Windows portable builds now ship the OpenSSL runtime DLLs required by Qt 5,
   fixing `TLS initialization failed` when joining KBE Cloud rooms.
+* The Python MCP bridge now sends a KBE user agent so Cloudflare does not
+  reject cloud-room HTTP requests with error 1010.
 * Startup update check with a dialog offering to update, plus a
   "Don't notify me about updates" checkbox and a Help → Check for updates
   action.  The updater script accepts `--wait-pid`, `--progress-file` and
   `--log-file` so the in-app update can download, install and restart KBE.
+  The update dialog now shows a live progress bar with downloaded percentage
+  and byte counts, then verification, extraction and installation stages.
 * Cloud rooms backed by the separate `BlackPymer/kbe-server` Cloudflare
   Worker + Durable Objects relay (`https://kbe-relay.g39palchevski.workers.dev`).
   The Live dialog has **Join cloud room** with a live room list and a
@@ -33,8 +40,10 @@
   default nodes are emitted as `sc_node` so they are not dropped.
 * Changing a node or arrow in a live session no longer crashes:
   collaboration snapshots are deferred while the mouse is held, during
-  drawing, and while a modal dialog or context menu is open; the merged state
-  is applied after the interaction finishes.
+  drawing, while a modal dialog or context menu is open, and while an SCS
+  text edit is waiting for its conversion debounce; the merged state is
+  applied after the interaction finishes, so simultaneous arrow geometry
+  changes and SCS edits converge without dropping either side.
 * Host edits are merged and applied outside `QUndoStack::indexChanged`, so a
   pending remote change can no longer rebuild the scene while a command is
   being pushed.  Guest edits made during a host gesture are preserved.

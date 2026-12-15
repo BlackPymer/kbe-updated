@@ -43,6 +43,8 @@ public:
     int cursorPositionAt(const QPoint &viewportPos) const;
     int currentCursorPosition() const;
     bool editorHasFocus() const;
+    //! True while an SCS text edit is waiting for the conversion debounce.
+    bool hasPendingEdit() const;
 
 signals:
     //! Emitted after a short idle period, not on every keystroke.

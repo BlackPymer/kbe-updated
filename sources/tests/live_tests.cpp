@@ -400,6 +400,110 @@ static void testScsEditKeepsDuplicateNodesOnline()
     server.stop();
 }
 
+static SCgPair *findPairBetween(SCgScene *scene, SCgNode *begin, SCgNode *end)
+{
+    if (!scene || !begin || !end)
+        return 0;
+    for (QGraphicsItem *item : scene->items())
+    {
+        if (!item || item->type() != SCgPair::Type)
+            continue;
+        SCgPair *pair = static_cast<SCgPair*>(item);
+        if (pair->beginObject() == begin && pair->endObject() == end)
+            return pair;
+    }
+    return 0;
+}
+
+static void testSimultaneousArrowAndScsEdits()
+{
+    SCgWindow host("live-arrow-scs-host");
+    SCgWindow guest("live-arrow-scs-guest");
+    host.setAttribute(Qt::WA_DeleteOnClose, false);
+    guest.setAttribute(Qt::WA_DeleteOnClose, false);
+    host.resize(1100, 720);
+    guest.resize(1100, 720);
+    host.show();
+    guest.show();
+
+    SCgScene *hostScene = host.findChild<SCgScene*>();
+    SCgScene *guestScene = guest.findChild<SCgScene*>();
+    CHECK(hostScene && guestScene, "arrow/SCS stress test needs both scenes");
+    if (!hostScene || !guestScene)
+        return;
+
+    SCgNode *a = hostScene->createSCgNode(QPointF(120, 120));
+    a->setIdtfValue("sim_a");
+    a->setTypeAlias("node/const/perm/group");
+    SCgNode *b = hostScene->createSCgNode(QPointF(460, 120));
+    b->setIdtfValue("sim_b");
+    b->setTypeAlias("node/const/perm/group");
+    QVector<QPointF> points;
+    points << QPointF(120, 120) << QPointF(290, 70) << QPointF(460, 120);
+    SCgPair *ab = hostScene->createSCgPair(a, b, points);
+    ab->setPoints(points);
+    host.undoStack()->clear();
+
+    CollabServer server;
+    QString error;
+    CHECK(server.start(0, &error), qPrintable("arrow/SCS server: " + error));
+    server.setEditor(&host);
+    server.setLocalName("Host");
+    LiveForwardingObserver hostObserver(&server, 0);
+    host._setObserver(&hostObserver);
+
+    CollabClient client;
+    CHECK(client.join(QUrl(QString("http://127.0.0.1:%1").arg(server.port())),
+                      server.code(), "Guest", &guest, &error),
+          qPrintable("arrow/SCS client: " + error));
+    LiveForwardingObserver guestObserver(0, &client);
+    guest._setObserver(&guestObserver);
+    waitFor(1200);
+
+    QPlainTextEdit *guestScs = guest.findChild<QPlainTextEdit*>("scsEditor");
+    CHECK(guestScs != 0, "guest SCS editor must exist for stress test");
+    if (!guestScs)
+        return;
+
+    for (int i = 0; i < 6; ++i)
+    {
+        SCgNode *hostA = findNodeByIdtf(hostScene, "sim_a");
+        SCgNode *hostB = findNodeByIdtf(hostScene, "sim_b");
+        SCgPair *hostPair = findPairBetween(hostScene, hostA, hostB);
+        CHECK(hostPair != 0, "arrow between sim_a and sim_b must survive");
+        if (hostPair)
+        {
+            hostPair->changePointPosition(1, QPointF(250 + i * 15, 60 + i * 20));
+            server.notifyLocalChange();
+        }
+
+        // Edit SCS on the guest at the same time the host changes arrow
+        // geometry; both sides must merge and converge without crashing.
+        const QString current = guestScs->toPlainText();
+        guestScs->setPlainText(current +
+                QStringLiteral("sim_guest_%1 -> sim_b;;\n").arg(i));
+        waitFor(430);
+        client.notifyLocalChange();
+        waitFor(260);
+    }
+    waitFor(900);
+
+    const int hostNodes = countSceneObjects(hostScene, SCgNode::Type);
+    const int guestNodes = countSceneObjects(guestScene, SCgNode::Type);
+    CHECK(hostNodes >= 8 && guestNodes >= 8,
+          "concurrent arrow and SCS edits must keep all nodes");
+    CHECK(countSceneObjects(hostScene, SCgPair::Type) ==
+          countSceneObjects(guestScene, SCgPair::Type),
+          "concurrent edits must not duplicate arrows");
+    CHECK(host.serializeDocument() == guest.serializeDocument(),
+          "host and guest must converge after simultaneous arrow/SCS edits");
+
+    guest._setObserver(0);
+    host._setObserver(0);
+    client.leave();
+    server.stop();
+}
+
 static void testCloudRelayIfRequested()
 {
     const QString base = qEnvironmentVariable("KBE_CLOUD_TEST_URL").trimmed();
@@ -677,6 +781,7 @@ int main(int argc, char *argv[])
     testConcurrentEditsWhileDragging();
     testHostDrawingKeepsGuestEdit();
     testScsEditKeepsDuplicateNodesOnline();
+    testSimultaneousArrowAndScsEdits();
 
     if (failures == 0)
     {

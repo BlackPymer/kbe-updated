@@ -110,7 +110,10 @@ class KbeClient:
             "since": self.revision,
         })
         url = f"{self.base_url}{path}?{query}"
-        headers = {"Accept": "application/json"}
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "KBE-Studio-MCP/0.1.0",
+        }
         if body is not None:
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(url, data=body, headers=headers,

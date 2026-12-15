@@ -69,33 +69,31 @@ arrow, as in the OSTIS SCg notation, rather than to its first or last point.
 
 SCS treats repeated identifiers as one node, while an SCg graph can contain
 several nodes with the same visible label, unnamed content nodes, or labels
-with punctuation/whitespace.  To keep those nodes distinct across edits the
-generator gives them synthetic tokens (`kbe_node_<uid>`) and emits a metadata
-comment:
+with punctuation/whitespace.  Named nodes get readable SCS tokens: simple
+unique identifiers are written verbatim, and labels with spaces/punctuation
+are turned into readable tokens such as `bank_account` (a numeric suffix is
+added on collisions).  These tokens are used everywhere, including contour
+membership and compound edge expressions, so vertex names stay recognisable.
+
+When the exact original identifier, UUID, type or content cannot be derived
+from the token alone, a compact metadata suffix is appended to that node's
+definition line together with its inline coordinate comment:
 
 ```text
-// kbe-node kbe_node_1a2b3c4d uid=<uuid> idtf=... type=... content=...
+bank_account <- sc_node_class;; // kbe-coords 240,160 kbe-node uid=<uuid> idtf=bank%20account type=node%2Fconst%2Fperm%2Fgroup idtf_pos=0
+apple -> pear;; // kbe-coords 240,260;480,220
 ```
 
-The comment preserves the original identifier, type, UUID and content, so
-editing SCS text updates the existing graph objects in place instead of
-deleting and recreating them at default positions.  Ordinary unique
-identifiers are still written verbatim, and default nodes are declared with
-`node <- sc_node;;` so isolated vertices are not lost.
+There is no leading block of metadata comments: the generated document starts
+with real SCS sentences.  Every generated statement carries an inline
+`// kbe-coords x,y;...` comment listing the coordinates of its vertices in
+textual order.  Both comments are ordinary SCS line comments ignored by OSTIS,
+so the file remains a valid SCS document.
 
-Every node has such a metadata comment with its scene coordinates and
-identifier position, and every generated statement carries an inline
-`// kbe-coords x,y;...` comment listing the coordinates of its vertices:
-
-```text
-// kbe-node apple uid=<uuid> idtf=apple type=node%2Fconst%2Fmaterial x=240 y=160 idtf_pos=0
-apple <- sc_node_material;; // kbe-coords 240,160
-apple -> pear;; // kbe-coords 240,160;480,220
-```
-
-Both comment forms are ordinary SCS line comments, ignored by OSTIS, so the
-file remains a valid SCS document.  KBE reads the `// kbe-node` coordinates
-back during import, which keeps the layout stable across any SCS edit.
+Coordinates are read back on import from the inline comments.  Editing any
+coordinate occurrence moves the corresponding vertex, and changing it back
+restores the exact original layout.  Legacy files with `// kbe-node ... x= y=`
+header comments are still understood.
 
 In the SCS editor, moving the text cursor onto one coordinate pair inside a
 `// kbe-coords` comment highlights the matching vertex in the graph and
@@ -105,27 +103,22 @@ mention three or more objects, e.g. an edge with an attribute).
 ## Contours
 
 SCg contours are represented as structure-like elements with membership
-edges:
+edges for their nodes and nested contours:
 
 ```text
-kbe_contour_1a2b3c4d <- kbe_contour;;
-kbe_contour_1a2b3c4d -> child_node;;
-kbe_contour_1a2b3c4d -> another_child;;
+zone <- kbe_contour;; // kbe-coords 208,-441 kbe-contour points=x,y;x,y;... color=#aarrggbb back=#aarrggbb uid=<uuid>
+zone -> child_node;; // kbe-coords 208,-441;120,90
+zone -> inner_zone;; // kbe-coords 208,-441;180,-100
 ```
 
-`kbe_contour` is a KBE extension keynode; other SCS tools can treat it as an
-ordinary type node.  The generator also emits two comments before each
-contour:
-
-```text
-// kbe-contours-managed
-// kbe-contour <id> points=x,y;x,y;... color=#aarrggbb back=#aarrggbb uid=<uuid>
-```
-
-The comments preserve the exact contour geometry, colours and stable UUID;
-nested contours and their parent/child relations survive a round trip.  The
-`kbe-contours-managed` marker lets KBE remove contours deleted from the SCS
-text; an external SCS without the marker leaves existing contours alone.
+The contour geometry, colours and stable UUID are stored inline in the
+contour declaration comment.  `kbe_contour` is a KBE extension keynode; other
+SCS tools can treat it as an ordinary type node.  Arrows are emitted once in
+their own sentence (or as an `@alias` when a compound edge is shared), and
+their contour membership is restored geometrically on import, so nested
+contours and their children survive a round trip without duplicating arrow
+expressions.  Documents containing contour declarations are treated as
+contour-managed, which lets KBE remove contours deleted from the SCS text.
 
 Buses still have no direct SCS syntax: their arrows are emitted through the
 owner node and mapped back to the original bus when the project is round-tripped.

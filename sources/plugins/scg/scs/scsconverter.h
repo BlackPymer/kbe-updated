@@ -47,6 +47,9 @@ struct NodeSpec
     QPointF position;
     bool hasIdtfPos;
     int idtfPos;
+    //! Coordinates collected from inline `// kbe-coords` comments, in order
+    //! of appearance.  They are the source of truth for layout edits.
+    QVector<QPointF> coordinateOccurrences;
 
     NodeSpec()
         : contentType(0)
@@ -83,6 +86,7 @@ struct ContourSpec
     QString color;
     QString colorBack;
     bool hasPoints;
+    QVector<QPointF> coordinateOccurrences;
 };
 
 /*! Parsed SCS document. */

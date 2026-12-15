@@ -56,6 +56,14 @@ update.cmd --check
 update.cmd --yes
 ```
 
+## In-app progress
+
+When KBE starts the updater from the update prompt it passes `--progress-file`.
+The modal update dialog polls that file and shows a determinate progress bar:
+downloaded percentage inside the bar, `X of Y MB` in the status line, then
+checksum verification, extraction and the final restart step.  The updater
+reports progress for every downloaded chunk, including the checksum download.
+
 ## What is verified
 
 - The asset name and platform (`linux-x86_64` / `windows-x86_64`).
@@ -80,7 +88,7 @@ update.cmd --yes
 | `--install-dir PATH` | update another unpacked copy |
 | `--from-zip FILE.zip [--revision rNN]` | install a local archive (offline/testing; `--revision` is legacy-only) |
 | `--wait-pid PID` | wait for KBE to close before replacing files (used by in-app update) |
-| `--progress-file FILE` | write update phases (`starting`, `downloading`, `extracting`, `ready`, `error`) |
+| `--progress-file FILE` | write update phases (`starting`, `downloading <asset> <percent> <done> <total>`, `verifying`, `extracting`, `ready`, `error`) |
 | `--log-file FILE` | redirect updater output to a log file |
 
 ## Rollback
