@@ -26,6 +26,7 @@
 #include <QTimer>
 #include <QPixmap>
 #include <QIcon>
+#include <QSslSocket>
 
 
 int main(int argc, char *argv[])
@@ -72,6 +73,7 @@ int main(int argc, char *argv[])
     QString screenshotPath;
     bool openLiveDialog = false;
     bool hostLive = false;
+    bool checkTls = false;
     const QStringList commandLine = a.arguments();
     for (int i = 1; i < commandLine.size(); ++i)
     {
@@ -93,6 +95,21 @@ int main(int argc, char *argv[])
         {
             a.setProperty("kbe-no-update-check", true);
         }
+        else if (commandLine.at(i) == "--check-tls")
+        {
+            checkTls = true;
+        }
+    }
+
+    if (checkTls)
+    {
+        const bool supported = QSslSocket::supportsSsl();
+        if (supported)
+            qInfo().noquote() << "TLS support: ok ("
+                              << QSslSocket::sslLibraryVersionString() << ")";
+        else
+            qWarning() << "TLS support: unavailable (missing Qt TLS backend or OpenSSL)";
+        return supported ? 0 : 1;
     }
 
     if (!screenshotPath.isEmpty())
