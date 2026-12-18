@@ -270,6 +270,16 @@ QString CollabClient::code() const
     return mCode;
 }
 
+QString CollabClient::password() const
+{
+    return mPassword;
+}
+
+void CollabClient::setPassword(const QString &password)
+{
+    mPassword = password;
+}
+
 QString CollabClient::userName() const
 {
     return mName;

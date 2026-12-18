@@ -13,9 +13,11 @@
 #include "collabserver.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -63,6 +65,7 @@ CollabDialog::CollabDialog(CollabServer *server, CollabClient *client,
     , mCodeEdit(0)
     , mLinkEdit(0)
     , mAddressEdit(0)
+    , mHostLocked(0)
     , mHostPassword(0)
     , mParticipants(0)
     , mHostButton(0)
@@ -214,6 +217,7 @@ CollabDialog::CollabDialog(CollabServer *server, CollabClient *client,
             }
             mCloudRoomCode.clear();
             mCloudRoomName.clear();
+            mCloudHostPassword.clear();
             setStatus(tr("Cloud room stopped."), false);
             if (mHostButton)
                 mHostButton->setText(tr("Start hosting"));
@@ -280,7 +284,13 @@ QWidget *CollabDialog::createHostTab()
     form->addRow(tr("Hosting mode"), mHostMode);
     mCodeEdit = new QLineEdit(sessionBox);
     mCodeEdit->setReadOnly(true);
-    mCodeEdit->setStyleSheet("font: 700 16pt 'DejaVu Sans Mono'; letter-spacing: 4px;");
+    QFont codeFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    codeFont.setBold(true);
+    codeFont.setPointSize(14);
+    mCodeEdit->setFont(codeFont);
+    mCodeEdit->setAlignment(Qt::AlignCenter);
+    mCodeEdit->setMinimumHeight(42);
+    mCodeEdit->setStyleSheet("letter-spacing: 6px; padding: 6px;");
     form->addRow(tr("Party code"), mCodeEdit);
 
     mAddressEdit = new QLineEdit(sessionBox);
@@ -292,10 +302,14 @@ QWidget *CollabDialog::createHostTab()
                                 "(LAN IP, Tailscale 100.x address, or public IP)."));
     form->addRow(tr("Address"), mAddressEdit);
 
+    mHostLocked = new QCheckBox(tr("Locked (require password to join)"), sessionBox);
+    mHostLocked->setToolTip(tr("When enabled, guests must enter the password below."));
+    form->addRow(QString(), mHostLocked);
     mHostPassword = new QLineEdit(sessionBox);
     mHostPassword->setEchoMode(QLineEdit::Password);
-    mHostPassword->setPlaceholderText(tr("Optional room password"));
+    mHostPassword->setPlaceholderText(tr("Room password"));
     mHostPassword->setToolTip(tr("Guests must enter this password to join the room."));
+    mHostPassword->setEnabled(false);
     form->addRow(tr("Password"), mHostPassword);
 
     QHBoxLayout *linkRow = new QHBoxLayout;
@@ -339,6 +353,33 @@ QWidget *CollabDialog::createHostTab()
 
     connect(mHostButton, &QPushButton::clicked, this, &CollabDialog::startHosting);
     connect(mCopyButton, &QPushButton::clicked, this, &CollabDialog::copyLink);
+    connect(mHostLocked, &QCheckBox::toggled, this, [this](bool checked) {
+        if (mHostPassword)
+            mHostPassword->setEnabled(checked);
+        if (mServer->isRunning())
+        {
+            if (checked && mHostPassword->text().isEmpty())
+            {
+                setStatus(tr("Enter a password to lock the room."), true);
+                return;
+            }
+            mServer->setPassword(checked ? mHostPassword->text() : QString());
+            setStatus(checked ? tr("Room is now locked with a password.")
+                              : tr("Room is now open (no password)."), false);
+        }
+        else if (mCloudHosted)
+        {
+            updateCloudHostPassword();
+        }
+    });
+    connect(mHostPassword, &QLineEdit::editingFinished, this, [this]() {
+        if (!mHostLocked || !mHostLocked->isChecked())
+            return;
+        if (mServer->isRunning())
+            mServer->setPassword(mHostPassword->text());
+        else if (mCloudHosted)
+            updateCloudHostPassword();
+    });
     connect(mAddressEdit, &QLineEdit::textChanged, this, [this](const QString &) {
         mLinkEdit->setText(currentLink());
         mLinkEdit->setCursorPosition(0);
@@ -532,6 +573,8 @@ void CollabDialog::refresh()
     mHostButton->setText(hosting ? tr("Stop hosting") : tr("Start hosting"));
     if (mHostMode)
         mHostMode->setEnabled(!hosting);
+    if (mHostLocked && mHostPassword)
+        mHostPassword->setEnabled(mHostLocked->isChecked());
 
     if (mCloudHosted)
     {
@@ -616,7 +659,13 @@ void CollabDialog::startHosting()
         sessionName = sessionName.isEmpty() ? documentName
                                             : tr("%1 · %2").arg(sessionName, documentName);
 
-    const QString password = mHostPassword ? mHostPassword->text() : QString();
+    const bool locked = mHostLocked && mHostLocked->isChecked();
+    const QString password = locked && mHostPassword ? mHostPassword->text() : QString();
+    if (locked && password.isEmpty())
+    {
+        setStatus(tr("Enter a room password or uncheck Locked."), true);
+        return;
+    }
     const bool cloudMode = mHostMode
             && mHostMode->currentData().toString() == QLatin1String("cloud");
     if (cloudMode)
@@ -630,7 +679,7 @@ void CollabDialog::startHosting()
     }
 
     mServer->setLocalName(hostName);
-    mServer->setPassword(password);
+    mServer->setPassword(locked ? password : QString());
     if (!sessionName.isEmpty())
         mServer->setPartyName(sessionName);
 
@@ -691,11 +740,13 @@ void CollabDialog::createCloudRoom(const QString &hostName, const QString &title
         mCloudHosted = true;
         mCloudRoomCode = code;
         mCloudRoomName = mServer->partyName();
+        mCloudHostPassword = password;
         QString error;
         if (!mClient->join(QUrl(cloudRelayUrl()), code, hostName, mEditor, &error, password))
         {
             mCloudHosted = false;
             mCloudRoomCode.clear();
+            mCloudHostPassword.clear();
             setStatus(error, true);
             refresh();
             return;
@@ -704,6 +755,50 @@ void CollabDialog::createCloudRoom(const QString &hostName, const QString &title
         mClient->publishCurrentState();
         refresh();
         emit sessionChanged();
+    });
+}
+
+void CollabDialog::updateCloudHostPassword()
+{
+    if (!mCloudHosted || mCloudRoomCode.isEmpty())
+        return;
+    const bool locked = mHostLocked && mHostLocked->isChecked();
+    const QString newPassword = locked && mHostPassword ? mHostPassword->text() : QString();
+    if (locked && newPassword.isEmpty())
+    {
+        setStatus(tr("Enter a password to lock the room."), true);
+        return;
+    }
+    QNetworkRequest request(QUrl(cloudRelayUrl() + QStringLiteral("/rooms/password")));
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("KBE-Studio"));
+    QJsonObject body;
+    body["code"] = mCloudRoomCode;
+    body["old_password"] = mCloudHostPassword;
+    body["new_password"] = newPassword;
+    QNetworkReply *reply = mCloudNetwork->post(
+                request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, newPassword, locked]() {
+        reply->deleteLater();
+        const int status = reply->attribute(
+                    QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() != QNetworkReply::NoError || status != 200)
+        {
+            const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
+            const QString reason = root.value("error").toString();
+            setStatus(reason == QLatin1String("invalid password")
+                      ? tr("Could not update room password: wrong current password.")
+                      : tr("Could not update room password: %1")
+                        .arg(reply->errorString()), true);
+            return;
+        }
+        mCloudHostPassword = newPassword;
+        if (mClient)
+            mClient->setPassword(newPassword);
+        setStatus(locked ? tr("Room is now locked with a password.")
+                         : tr("Room is now open (no password)."), false);
+        refreshCloudRooms();
     });
 }
 
@@ -721,6 +816,7 @@ void CollabDialog::stopCloudHosting()
     mCloudHosted = false;
     mCloudRoomCode.clear();
     mCloudRoomName.clear();
+    mCloudHostPassword.clear();
     setStatus(tr("Cloud room stopped."), false);
     refresh();
     emit sessionChanged();

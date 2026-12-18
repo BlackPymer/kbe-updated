@@ -31,7 +31,7 @@ const int kCursorTimeoutMs = 6000;
 
 QString randomCode()
 {
-    static const char alphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    static const char alphabet[] = "ABCDEFGHJKLMNPRSTUVWXYZ23456789";
     QString code;
     for (int i = 0; i < 6; ++i)
         code.append(alphabet[QRandomGenerator::global()->bounded(int(sizeof(alphabet) - 1))]);

@@ -36,6 +36,8 @@ public:
 
     QUrl serverUrl() const;
     QString code() const;
+    QString password() const;
+    void setPassword(const QString &password);
     QString userName() const;
     QStringList participants() const;
 

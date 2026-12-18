@@ -1,16 +1,34 @@
 # Changelog — KBE Studio fork
 
+## 0.7.1 — locked rooms, contour fixes and relay quota resilience
+
+### Added
+
+* Room password UX: the host form now has a **Locked (require password)**
+  checkbox; the password field is enabled only while it is checked.  An
+  unchecked/cleared password leaves the room open.  While hosting, toggling the
+  checkbox or editing the password updates the cloud relay (`POST
+  /rooms/password`) or local server live, so a locked room can be unlocked
+  without recreating it.
+* Cloud rooms expose `locked` in the room list and show a lock marker; wrong
+  or missing passwords return clear errors.
+
+### Fixed
+
+* Contours no longer intercept clicks inside their area: only the outline and
+  point handles are interactive, and contours are drawn below buses, arrows
+  and nodes so objects inside stay selectable and visible.
+* Removed visually ambiguous `Q` from generated room codes (alongside `O`)
+  and gave the party-code field a proper monospace font/height so characters
+  cannot be clipped into each other.
+* Cloud relay now survives Cloudflare Durable Objects free-tier row-write
+  quota exhaustion: presence/cursors/baselines stay in memory, polling does
+  not write SQLite, and active rooms keep working even before quota resets.
+
 ## 0.7.0 — cloud rooms, layout-safe SCS and in-app updates
 
 ### Added
 
-* Optional password protection for live rooms: the host can set a password in
-  **Host a session**; cloud room list marks locked rooms, cloud/local join
-  dialogs ask for it, the server validates it (hashed) and rejects wrong
-  passwords with a clear auth error.
-* Contours no longer intercept clicks inside their area: only the outline and
-  point handles are interactive, and contours are drawn below buses, arrows
-  and nodes so objects inside stay selectable and visible.
 * Every generated SCS sentence now carries only an inline `// kbe-coords ...`
   comment with its vertex coordinates; coordinates are read back on import,
   so ordinary SCS edits (including edit-and-revert) keep the exact layout.

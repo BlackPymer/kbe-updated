@@ -18,6 +18,7 @@ class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
 class QPushButton;
+class QCheckBox;
 class QComboBox;
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -78,6 +79,7 @@ private:
     void setCloudStatus(const QString &text, bool error = false);
     void createCloudRoom(const QString &displayName, const QString &title,
                          const QString &password);
+    void updateCloudHostPassword();
     void stopCloudHosting();
     QString displayName() const;
 
@@ -90,6 +92,7 @@ private:
     QLineEdit *mCodeEdit;
     QLineEdit *mLinkEdit;
     QLineEdit *mAddressEdit;
+    QCheckBox *mHostLocked;
     QLineEdit *mHostPassword;
     QListWidget *mParticipants;
     QPushButton *mHostButton;
@@ -112,6 +115,7 @@ private:
     bool mCloudJoinedAsGuest;
     QString mCloudRoomCode;
     QString mCloudRoomName;
+    QString mCloudHostPassword;
 
     QLineEdit *mJoinAddress;
     QLineEdit *mJoinCode;
