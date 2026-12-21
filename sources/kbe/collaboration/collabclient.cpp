@@ -585,13 +585,29 @@ void CollabClient::onPollFinished()
         if (state.isEmpty())
             return;
 
+        if (!mEditor)
+            return;
+
+        // A remote snapshot is already deferred.  Only a newer polled
+        // revision may replace it; older snapshots must not regress it or
+        // drop the deferred merge baseline.
+        if (!mDeferredRemoteState.isEmpty())
+        {
+            if (revision > mDeferredRevision)
+            {
+                mDeferredRemoteState = state;
+                mDeferredRevision = revision;
+                if (mDeferredBaseState.isEmpty())
+                    mDeferredBaseState = mServerState;
+                mDeferredTimer->start();
+            }
+            return;
+        }
+
         // An upload is in flight.  Its response carries the authoritative
         // merged document; do not advance mRevision here so the state is
         // fetched again if the upload fails.
         if (mUploadReply)
-            return;
-
-        if (!mEditor)
             return;
 
         if (!mEditor->canAcceptRemoteState())
@@ -645,7 +661,9 @@ void CollabClient::onPollFinished()
     }
 
     // No state in the response means the server revision matched `since`.
-    if (response.contains("revision") && !mUploadReply)
+    // While an upload is in flight or a remote snapshot is deferred, the
+    // authoritative revision is set by the deferred/upload response instead.
+    if (response.contains("revision") && !mUploadReply && mDeferredRemoteState.isEmpty())
         mRevision = revision;
 }
 
