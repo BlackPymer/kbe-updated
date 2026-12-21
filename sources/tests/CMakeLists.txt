@@ -15,6 +15,8 @@ target_link_libraries(kbe_tests PRIVATE scg ${KBE_QT_LIBS})
 add_executable(collab_tests
     collab_tests.cpp
     ${PROJECT_ROOT_DIR}/kbe/collaboration/collabserver.cpp
+    ${PROJECT_ROOT_DIR}/kbe/collaboration/collabclient.cpp
+    ${PROJECT_ROOT_DIR}/kbe/collaboration/collabstate.cpp
 )
 
 target_include_directories(collab_tests PRIVATE ${PROJECT_ROOT_DIR}/kbe)
@@ -40,6 +42,7 @@ add_executable(live_tests
     live_tests.cpp
     ${PROJECT_ROOT_DIR}/kbe/collaboration/collabserver.cpp
     ${PROJECT_ROOT_DIR}/kbe/collaboration/collabclient.cpp
+    ${PROJECT_ROOT_DIR}/kbe/collaboration/collabstate.cpp
 )
 
 target_include_directories(live_tests PRIVATE

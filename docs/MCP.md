@@ -88,9 +88,10 @@ Show me the graph summary before making changes.
 
 * The party code is the write credential. Use Tailscale/VPN, not a public port.
 * `KBE_READ_ONLY=1` is recommended for exploration-only agents.
-* The current KBE protocol is snapshot-based with **object-level last-write
-  wins**. Mutating tools refetch before writing, but simultaneous edits to the
-  same object remain last-writer-wins.
+* The current KBE protocol sends field-level patches, so edits of different
+  objects or different fields of one object merge concurrently. Mutating tools
+  refetch before writing; simultaneous edits to the same field still use
+  last-writer-wins.
 * No TLS in the embedded KBE server; terminate TLS at a reverse proxy or use a
   private network.
 * Very large graphs mean large snapshots. For thousands of objects and

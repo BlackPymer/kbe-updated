@@ -13,6 +13,7 @@ set(KBE_SOURCES
     welcomewidget.cpp
     collaboration/collabserver.cpp
     collaboration/collabclient.cpp
+    collaboration/collabstate.cpp
     collaboration/collabdialog.cpp
     updatechecker.cpp
 )
@@ -31,6 +32,7 @@ set(KBE_HEADERS
     welcomewidget.h
     collaboration/collabserver.h
     collaboration/collabclient.h
+    collaboration/collabstate.h
     collaboration/collabdialog.h
     updatechecker.h
     interfaces/plugininterface.h

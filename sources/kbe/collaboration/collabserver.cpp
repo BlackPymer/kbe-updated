@@ -5,6 +5,7 @@
  */
 
 #include "collabserver.h"
+#include "collabstate.h"
 
 #include "interfaces/editorinterface.h"
 
@@ -36,67 +37,6 @@ QString randomCode()
     for (int i = 0; i < 6; ++i)
         code.append(alphabet[QRandomGenerator::global()->bounded(int(sizeof(alphabet) - 1))]);
     return code;
-}
-
-QMap<QString, QJsonObject> objectsByUid(const QJsonObject &root)
-{
-    QMap<QString, QJsonObject> result;
-    const QJsonArray objects = root.value("objects").toArray();
-    for (const QJsonValue &value : objects)
-    {
-        const QJsonObject object = value.toObject();
-        const QString uid = object.value("uid").toString();
-        if (!uid.isEmpty())
-            result[uid] = object;
-    }
-    return result;
-}
-
-QByteArray mergeSnapshots(const QByteArray &baselineBytes,
-                          const QByteArray &incomingBytes,
-                          const QByteArray &targetBytes,
-                          QString *error)
-{
-    const QJsonDocument incomingDoc = QJsonDocument::fromJson(incomingBytes);
-    const QJsonDocument targetDoc = QJsonDocument::fromJson(targetBytes);
-    const QJsonDocument baselineDoc = QJsonDocument::fromJson(baselineBytes);
-    if (!incomingDoc.isObject() || !targetDoc.isObject() || !baselineDoc.isObject())
-    {
-        if (error)
-            *error = QObject::tr("Malformed collaboration snapshot");
-        return QByteArray();
-    }
-
-    QJsonObject targetRoot = targetDoc.object();
-    if (targetRoot.value("format").toString() != QStringLiteral("kbe-state") ||
-        !targetRoot.value("objects").isArray())
-    {
-        if (error)
-            *error = QObject::tr("Unsupported collaboration snapshot");
-        return QByteArray();
-    }
-
-    QMap<QString, QJsonObject> targetObjects = objectsByUid(targetRoot);
-    const QMap<QString, QJsonObject> incomingObjects =
-            objectsByUid(incomingDoc.object());
-    const QMap<QString, QJsonObject> baselineObjects =
-            objectsByUid(baselineDoc.object());
-
-    for (auto it = incomingObjects.constBegin(); it != incomingObjects.constEnd(); ++it)
-    {
-        if (!baselineObjects.contains(it.key()) ||
-            baselineObjects.value(it.key()) != it.value())
-            targetObjects[it.key()] = it.value();
-    }
-    for (auto it = baselineObjects.constBegin(); it != baselineObjects.constEnd(); ++it)
-        if (!incomingObjects.contains(it.key()))
-            targetObjects.remove(it.key());
-
-    QJsonArray objects;
-    for (const QJsonObject &object : targetObjects)
-        objects.append(object);
-    targetRoot["objects"] = objects;
-    return QJsonDocument(targetRoot).toJson(QJsonDocument::Compact);
 }
 
 } // namespace
@@ -570,7 +510,9 @@ void CollabServer::notifyLocalChange()
     }
 
     const QByteArray local = state;
-    const QByteArray merged = mergeSnapshots(mHostBaseline, local, mState, 0);
+    QString mergeError;
+    const QByteArray merged = CollabState::mergeSnapshots(mHostBaseline, local, mState,
+                                                           &mergeError);
     mState = merged.isEmpty() ? local : merged;
     ++mRevision;
 
@@ -830,6 +772,35 @@ void CollabServer::handleRequest(QTcpSocket *socket, const Request &request)
         return;
     }
 
+    if (request.path == "/patch")
+    {
+        if (request.method != "POST")
+        {
+            sendResponse(socket, 405, "text/plain", "Method not allowed");
+            return;
+        }
+
+        QString error;
+        const QByteArray merged = applyPeerPatch(name, request.body, &error);
+        if (merged.isEmpty())
+        {
+            QJsonObject response;
+            response["error"] = error;
+            sendResponse(socket, 400, "application/json",
+                         QJsonDocument(response).toJson(QJsonDocument::Compact));
+            return;
+        }
+
+        QJsonObject response;
+        response["revision"] = mRevision;
+        response["state"] = QString::fromUtf8(merged);
+        response["participants"] = QJsonArray::fromStringList(participants());
+        response["cursors"] = cursorsJson();
+        sendResponse(socket, 200, "application/json",
+                     QJsonDocument(response).toJson(QJsonDocument::Compact));
+        return;
+    }
+
     if (request.path != "/state")
     {
         sendResponse(socket, 404, "text/plain", "Not found");
@@ -944,117 +915,103 @@ QByteArray CollabServer::currentState() const
     return mState;
 }
 
-QByteArray CollabServer::mergePeerState(const QString &name, const QByteArray &snapshot,
-                                        QString *error)
+QByteArray CollabServer::applyPeerPatch(const QString &name, const QByteArray &patchBytes,
+                                       QString *error)
 {
-    QJsonParseError parseError;
-    const QJsonDocument incomingDoc = QJsonDocument::fromJson(snapshot, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !incomingDoc.isObject())
-    {
-        if (error)
-            *error = tr("Malformed snapshot: %1").arg(parseError.errorString());
+    QJsonObject patch;
+    if (!CollabState::parsePatch(patchBytes, &patch, error))
         return QByteArray();
-    }
 
-    const QJsonObject incomingRoot = incomingDoc.object();
-    if (incomingRoot.value("format").toString() != QStringLiteral("kbe-state"))
-    {
-        if (error)
-            *error = tr("Unsupported snapshot format");
+    QByteArray target = mState;
+    if (target.isEmpty())
+        target = currentState();
+    if (target.isEmpty())
+        target = CollabState::emptySnapshot();
+
+    QByteArray merged;
+    if (!CollabState::applyPatch(target, patch, &merged, error))
         return QByteArray();
+
+    if (merged != mState)
+    {
+        mState = merged;
+        ++mRevision;
+        if (!name.isEmpty())
+            mPeerBaselines[name] = merged;
+        applyMergedState(merged);
+    }
+    return merged;
+}
+
+void CollabServer::applyMergedState(const QByteArray &merged)
+{
+    if (!mEditor)
+        return;
+
+    if (mEditor->serializeDocument() == merged)
+    {
+        mHostBaseline = merged;
+        mApplyPending = false;
+        if (mApplyTimer)
+            mApplyTimer->stop();
+        emit stateApplied(true);
+        return;
     }
 
-    QByteArray hostBytes = mState;
-    if (hostBytes.isEmpty())
-        hostBytes = currentState();
-    QJsonParseError hostError;
-    QJsonObject hostRoot = QJsonDocument::fromJson(hostBytes, &hostError).object();
-    if (hostRoot.isEmpty())
+    if (mEditor->canAcceptRemoteState())
     {
-        hostRoot["format"] = "kbe-state";
-        hostRoot["version"] = 2;
-        hostRoot["objects"] = QJsonArray();
-    }
-
-    QMap<QString, QJsonObject> hostObjects = objectsByUid(hostRoot);
-    const QMap<QString, QJsonObject> incomingObjects = objectsByUid(incomingRoot);
-
-    QByteArray baselineBytes = mPeerBaselines.value(name);
-    const bool firstPublish = baselineBytes.isEmpty();
-    if (firstPublish)
-    {
-        // First publish from this peer: compare against the host state.  This
-        // keeps objects that the peer has not touched (they are equal) and
-        // applies only real differences.
-        baselineBytes = hostBytes;
-    }
-
-    QJsonObject baselineRoot = QJsonDocument::fromJson(baselineBytes, &hostError).object();
-    const QMap<QString, QJsonObject> baselineObjects = objectsByUid(baselineRoot);
-
-    for (auto it = incomingObjects.constBegin(); it != incomingObjects.constEnd(); ++it)
-    {
-        const QJsonObject baselineObject = baselineObjects.value(it.key());
-        if (!baselineObjects.contains(it.key()) || baselineObject != it.value())
-            hostObjects[it.key()] = it.value();
-    }
-
-    // Only honour deletions after the peer has received a baseline.  A very
-    // early first POST (before the initial GET completes) must not wipe the
-    // host document just because the client had not downloaded it yet.
-    if (!firstPublish)
-    {
-        for (auto it = baselineObjects.constBegin(); it != baselineObjects.constEnd(); ++it)
-        {
-            if (!incomingObjects.contains(it.key()))
-                hostObjects.remove(it.key());
-        }
-    }
-
-    QJsonArray objects;
-    for (const QJsonObject &object : hostObjects)
-        objects.append(object);
-    hostRoot["objects"] = objects;
-
-    const QByteArray merged = QJsonDocument(hostRoot).toJson(QJsonDocument::Compact);
-    mPeerBaselines[name] = snapshot;
-    mState = merged;
-    ++mRevision;
-
-    if (mEditor)
-    {
-        if (mEditor->serializeDocument() == merged)
+        mApplyingRemote = true;
+        const bool ok = mEditor->deserializeDocument(merged);
+        mApplyingRemote = false;
+        if (ok)
         {
             mHostBaseline = merged;
             mApplyPending = false;
             if (mApplyTimer)
                 mApplyTimer->stop();
-            emit stateApplied(true);
         }
-        else if (mEditor->canAcceptRemoteState())
-        {
-            mApplyingRemote = true;
-            const bool ok = mEditor->deserializeDocument(merged);
-            mApplyingRemote = false;
-            if (ok)
-            {
-                mHostBaseline = merged;
-                mApplyPending = false;
-                if (mApplyTimer)
-                    mApplyTimer->stop();
-            }
-            emit stateApplied(ok);
-        }
-        else
-        {
-            // The host is drawing, dragging or has a modal dialog open.  Keep
-            // the merged state authoritative and apply it when interaction
-            // ends.
-            mApplyPending = true;
-            scheduleApply(125);
-        }
+        emit stateApplied(ok);
     }
+    else
+    {
+        // The host is drawing, dragging or has a modal dialog open.  Keep
+        // the merged state authoritative and apply it when interaction ends.
+        mApplyPending = true;
+        scheduleApply(125);
+    }
+}
 
+QByteArray CollabServer::mergePeerState(const QString &name, const QByteArray &snapshot,
+                                        QString *error)
+{
+    QJsonObject incomingRoot;
+    if (!CollabState::parseSnapshot(snapshot, &incomingRoot, error))
+        return QByteArray();
+
+    QByteArray hostBytes = mState;
+    if (hostBytes.isEmpty())
+        hostBytes = currentState();
+    if (hostBytes.isEmpty())
+        hostBytes = CollabState::emptySnapshot();
+
+    const QByteArray baselineBytes = mPeerBaselines.value(name);
+    const bool firstPublish = baselineBytes.isEmpty();
+
+    QByteArray merged;
+    if (firstPublish)
+        merged = CollabState::mergeFirstPublish(hostBytes, snapshot, error);
+    else
+        merged = CollabState::mergeSnapshots(baselineBytes, snapshot, hostBytes, error);
+    if (merged.isEmpty())
+        return QByteArray();
+
+    // The peer receives the merged document in the response, so that is its
+    // baseline for the next full-snapshot publish.
+    if (!name.isEmpty())
+        mPeerBaselines[name] = merged;
+    mState = merged;
+    ++mRevision;
+    applyMergedState(merged);
     return merged;
 }
 

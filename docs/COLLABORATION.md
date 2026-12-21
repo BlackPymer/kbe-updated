@@ -55,7 +55,8 @@ In the Live dialog:
 │  CollabServer (QTcpServer, HTTP/1.1)                         │
 │   GET  /info?code=…                                          │
 │   GET  /state?code=…&name=…&since=REV   → snapshot           │
-│   POST /state?code=…&name=…             ← snapshot           │
+│   POST /patch?code=…&name=…             ← changed fields     │
+│   POST /state?code=…&name=…             ← full snapshot      │
 │   POST /cursor?code=…&name=…            ← pointer position   │
 │   GET  /join?code=…                     → HTML invite page   │
 └──────────────────────────────────────────────────────────────┘
@@ -99,23 +100,32 @@ no external server, no account, no database. The host is authoritative.
 
 ### Merge algorithm
 
-Each peer has a **baseline** — the last snapshot it received or sent.
+Live clients publish **field-level patches** relative to the last state they
+received from the host:
 
-When a guest publishes a snapshot, the host:
+```json
+{"format":"kbe-patch","version":1,
+ "added":[{"uid":"…", ...}],
+ "updated":[{"uid":"…","set":{"y":120},"unset":["parent"]}],
+ "deleted":["…"]}
+```
 
-1. Builds `uid → object` maps for the baseline, the guest snapshot and the host
-   document.
-2. For every object in the guest snapshot:
-   * if it is absent from the baseline or differs from the baseline, the guest
-     changed it → apply it to the host document;
-   * otherwise keep the host version.
-3. For every baseline object missing from the guest snapshot → delete it.
-4. Apply the merged snapshot to the host editor and broadcast a new revision.
+The host applies a patch to its current document:
 
-This is an object-level three-way merge. Concurrent edits of **different**
-objects are preserved. Concurrent edits of the **same** object use
-last-write-wins per object (the whole object, not individual fields). There is
-no CRDT and no offline branch merge — see the roadmap.
+1. Delete the listed object ids (a deletion also wins over a concurrent update
+   to the same object; updating an object that no longer exists is ignored).
+2. Insert the added objects.
+3. For every update entry, copy only the listed fields (`set`) or remove the
+   listed keys (`unset`) from the current object.
+4. Apply the merged snapshot to the host editor, bump the revision and return
+   the merged document in the patch response.
+
+Concurrent edits of different objects and different fields of one object are
+preserved automatically. On the same field the patch that arrives last wins.
+Legacy clients that still publish full snapshots are merged field-by-field
+using their last acknowledged snapshot as a baseline.
+
+There is still no CRDT and no offline branch merge — see the roadmap.
 
 ### Transport details
 
@@ -130,7 +140,8 @@ no CRDT and no offline branch merge — see the roadmap.
 * Polling every 200 ms (`GET /state?since=REV`). A request returns
   `{"unchanged":true}` when the revision did not change, so idle traffic is
   tiny.
-* Publishing is debounced by 180 ms (`POST /state`).
+* Publishing is debounced by 180 ms (`POST /patch`), so a local edit transfers
+  only the fields that changed.
 * Pointer updates use `POST /cursor` every 100 ms while moving and are included
   in every `/state` and `/cursor` response. Graph coordinates are scene
   coordinates, not screen pixels, so each participant can zoom independently.
@@ -269,13 +280,30 @@ the session has a code (always, in practice).
 The `state` field is the snapshot serialized as a string to avoid double
 escaping issues in some HTTP clients.
 
-### `POST /state?code=CODE&name=NAME`
+### `POST /patch?code=CODE&name=NAME`
+
+Body: a field-level patch (`application/json`):
+
+```json
+{"format":"kbe-patch","version":1,
+ "added":[{"uid":"…","kind":"node","idtf":"D","x":7,"y":8}],
+ "updated":[{"uid":"…","set":{"y":99},"unset":["parent"]}],
+ "deleted":["…"]}
+```
+
+Response: `{"revision":N,"state":"<merged snapshot>","participants":[…],"cursors":[…]}`.
+The host applies the merged snapshot to its own editor and all guests receive
+it on their next poll. Malformed patches are rejected with `400`; an empty
+patch is a no-op and does not change the revision.
+
+### `POST /state?code=CODE&name=NAME` (legacy)
 
 Body: a full snapshot (`application/json`).
 
 Response: `{"revision":N,"state":"<merged snapshot>","participants":[…],"cursors":[…]}`.
 The host applies the merged snapshot to its own editor and all guests receive
-it on their next poll.
+it on their next poll. The snapshot is merged against the publishing peer's
+last acknowledged snapshot, field by field.
 
 ### `POST /cursor?code=CODE&name=NAME`
 
@@ -310,7 +338,7 @@ portable fallback.
 
 | Phase | Deliverable | Notes |
 | --- | --- | --- |
-| 1 (done) | LAN party, HTTP snapshots, UDP discovery, invite page, tests | zero external services |
+| 1 (done) | LAN party, HTTP snapshots + field-level patches, UDP discovery, invite page, tests | zero external services |
 | 2 | WebSocket transport + TLS, reconnect/backoff | one relay endpoint; reuse snapshot merge |
 | 3 | Operation log + Yjs/Automerge CRDT, offline merge, tombstones | true concurrent editing |
 | 4 | Follow-user, comments, per-object history | cursors/presence already implemented |

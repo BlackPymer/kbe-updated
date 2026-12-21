@@ -16,6 +16,9 @@
 #include "scgcontentfactory.h"
 #include "scgnodetextitem.h"
 
+#include <QApplication>
+#include <QDateTime>
+
 #include "modes/scgbusmode.h"
 #include "modes/scgpairmode.h"
 #include "modes/scgcontourmode.h"
@@ -74,7 +77,8 @@ SCgScene::SCgScene(QUndoStack *undoStack, QObject *parent) :
     mIsIdtfModelDirty(true),
     mCursor(0,0),
     mPreviousEditMode(Mode_Select),
-    mMousePressed(false)
+    mMousePressed(false),
+    mMousePressedAt(0)
 {
     mSceneModes.fill(0,(int)Mode_Count);
 
@@ -125,6 +129,34 @@ SCgScene::EditMode SCgScene::editMode() const
 bool SCgScene::isDrawing() const
 {
     return mMode && mMode->isDrawing();
+}
+
+bool SCgScene::isUserInteracting() const
+{
+    if (!mMousePressed)
+        return false;
+    // A release event can be lost when the window loses focus, a modal dialog
+    // opens or the mouse is released outside the viewport.  Do not let such a
+    // stale flag block remote collaboration updates forever.  A real drag
+    // still reports its pressed button through QApplication::mouseButtons().
+    if ((QApplication::mouseButtons() &
+         (Qt::LeftButton | Qt::RightButton | Qt::MiddleButton)) == 0 &&
+        mMousePressedAt > 0 &&
+        QDateTime::currentMSecsSinceEpoch() - mMousePressedAt > 4000)
+        return false;
+    return true;
+}
+
+void SCgScene::cancelUserInteraction()
+{
+    mMousePressed = false;
+    mMousePressedAt = 0;
+}
+
+void SCgScene::cancelDrawing()
+{
+    if (mMode && mMode->isDrawing())
+        mMode->clean();
 }
 
 void SCgScene::normalizeContourHierarchy()
@@ -256,6 +288,7 @@ void SCgScene::mousePressEvent(QGraphicsSceneMouseEvent *event)
 {
     Q_ASSERT(mMode);
     mMousePressed = true;
+    mMousePressedAt = QDateTime::currentMSecsSinceEpoch();
 
     mMode->mousePress(event);
     if (!event->isAccepted())
@@ -275,6 +308,7 @@ void SCgScene::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
 {
     Q_ASSERT(mMode);
     mMousePressed = false;
+    mMousePressedAt = 0;
 
     mMode->mouseRelease(event);
     if(!event->isAccepted())

@@ -5,6 +5,7 @@
  */
 
 #include "collaboration/collabserver.h"
+#include "collaboration/collabclient.h"
 #include "interfaces/editorinterface.h"
 
 #include <QApplication>
@@ -19,6 +20,8 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTimer>
 #include <QUdpSocket>
 #include <QUrlQuery>
@@ -50,6 +53,12 @@ public:
 
     QByteArray serializeDocument() const { return state; }
     bool deserializeDocument(const QByteArray &data) { state = data; return true; }
+    bool localCollaborationCursor(CollaborationCursor *cursor) const
+    {
+        cursor->scenePosition = QPointF(12, 34);
+        cursor->visible = true;
+        return true;
+    }
 };
 
 static QByteArray makeState(const QString &idtf)
@@ -94,6 +103,40 @@ static QByteArray twoNodeState(const QString &aIdtf, const QString &bIdtf)
     return QJsonDocument(root).toJson(QJsonDocument::Compact);
 }
 
+static QJsonObject nodeObject(const QString &uid, const QString &idtf,
+                              double x = 1, double y = 1)
+{
+    QJsonObject node;
+    node["uid"] = uid;
+    node["kind"] = "node";
+    node["type_alias"] = "node/const/general";
+    node["idtf"] = idtf;
+    node["x"] = x;
+    node["y"] = y;
+    return node;
+}
+
+static QByteArray snapshotOf(const QJsonArray &objects)
+{
+    QJsonObject root;
+    root["format"] = "kbe-state";
+    root["version"] = 2;
+    root["objects"] = objects;
+    return QJsonDocument(root).toJson(QJsonDocument::Compact);
+}
+
+static QByteArray patchOf(const QJsonArray &added, const QJsonArray &updated,
+                          const QJsonArray &deleted)
+{
+    QJsonObject patch;
+    patch["format"] = "kbe-patch";
+    patch["version"] = 1;
+    patch["added"] = added;
+    patch["updated"] = updated;
+    patch["deleted"] = deleted;
+    return QJsonDocument(patch).toJson(QJsonDocument::Compact);
+}
+
 static QByteArray request(const QUrl &url, const QByteArray &body = QByteArray(),
                           const QByteArray &method = "GET", int *status = 0)
 {
@@ -129,6 +172,122 @@ static QUrl endpoint(const CollabServer &server, const QString &path, const QStr
         query.addQueryItem("since", QString::number(since));
     url.setQuery(query);
     return url;
+}
+
+static void testPatchProtocol()
+{
+    const QString uidA = "aaaaaaaa-1111-4111-8111-111111111111";
+    const QString uidB = "bbbbbbbb-2222-4222-8222-222222222222";
+    const QString uidC = "cccccccc-3333-4333-8333-333333333333";
+
+    MockEditor editor;
+    editor.state = snapshotOf(QJsonArray()
+            << nodeObject(uidA, "A", 1, 1)
+            << nodeObject(uidB, "B", 2, 2));
+
+    CollabServer server;
+    QString error;
+    CHECK(server.start(0, &error), qPrintable("patch server must start: " + error));
+    server.setEditor(&editor);
+    const QString code = server.code();
+
+    int status = 0;
+    // Host edits only A.x.  A concurrent peer patch changes A.y and adds C.
+    editor.state = snapshotOf(QJsonArray()
+            << nodeObject(uidA, "A", 10, 1)
+            << nodeObject(uidB, "B", 2, 2));
+    server.notifyLocalChange();
+
+    QJsonObject changeA;
+    changeA["uid"] = uidA;
+    QJsonObject setA;
+    setA["y"] = 20;
+    changeA["set"] = setA;
+
+    const QByteArray patch = patchOf(
+                QJsonArray() << nodeObject(uidC, "C", 3, 3),
+                QJsonArray() << changeA,
+                QJsonArray());
+    const QByteArray response = request(
+                endpoint(server, "/patch", code, "Guest"), patch, "POST", &status);
+    CHECK(status == 200, "field patch must succeed");
+    const QJsonObject responseRoot = QJsonDocument::fromJson(response).object();
+    CHECK(responseRoot.value("revision").toInt() > 0,
+          "field patch must advance the revision");
+    const QString merged = responseRoot.value("state").toString();
+    CHECK(merged.contains("\"idtf\":\"A\"") &&
+          merged.contains("\"x\":10") && merged.contains("\"y\":20"),
+          "concurrent edits of different fields of one object must merge");
+    CHECK(merged.contains("\"idtf\":\"C\""),
+          "added object must be merged");
+    CHECK(editor.state == responseRoot.value("state").toString().toUtf8(),
+          "host editor must receive the merged patch state");
+
+    // Deletion via patch.
+    const QByteArray deleteResponse = request(
+                endpoint(server, "/patch", code, "Guest"),
+                patchOf(QJsonArray(), QJsonArray(), QJsonArray() << uidB),
+                "POST", &status);
+    CHECK(status == 200, "deletion patch must succeed");
+    CHECK(!editor.state.contains("\"idtf\":\"B\""),
+          "deletion patch must remove the object");
+
+    // An update to a concurrently deleted object is ignored, not recreated.
+    QJsonObject changeB;
+    changeB["uid"] = uidB;
+    QJsonObject setB;
+    setB["idtf"] = "B2";
+    changeB["set"] = setB;
+    const QByteArray staleResponse = request(
+                endpoint(server, "/patch", code, "Guest"),
+                patchOf(QJsonArray(), QJsonArray() << changeB, QJsonArray()),
+                "POST", &status);
+    CHECK(status == 200, "stale update to deleted object must be accepted");
+    CHECK(!editor.state.contains("\"idtf\":\"B2\""),
+          "update to a deleted object must not resurrect it");
+
+    // Malformed patches are rejected.
+    request(endpoint(server, "/patch", code, "Guest"), "{bad", "POST", &status);
+    CHECK(status == 400, "malformed patch JSON must be rejected");
+    QJsonObject badPatch;
+    badPatch["format"] = "kbe-patch";
+    badPatch["version"] = 1;
+    badPatch["added"] = QJsonArray() << QJsonObject{{"kind", "node"}};
+    request(endpoint(server, "/patch", code, "Guest"),
+            QJsonDocument(badPatch).toJson(QJsonDocument::Compact), "POST", &status);
+    CHECK(status == 400, "patch with an object lacking uid must be rejected");
+
+    // Legacy full snapshots also merge field-by-field.
+    editor.state = snapshotOf(QJsonArray()
+            << nodeObject(uidA, "A", 1, 1)
+            << nodeObject(uidB, "B", 2, 2));
+    server.stop();
+    CHECK(server.start(0, &error), qPrintable("legacy merge server must start: " + error));
+    server.setEditor(&editor);
+    const QString legacyCode = server.code();
+
+    request(endpoint(server, "/state", legacyCode, "Legacy", -1),
+            QByteArray(), "GET", &status);
+    CHECK(status == 200, "legacy baseline must load");
+
+    editor.state = snapshotOf(QJsonArray()
+            << nodeObject(uidA, "A", 10, 1)
+            << nodeObject(uidB, "B", 2, 2));
+    server.notifyLocalChange();
+
+    const QByteArray legacy = request(
+                endpoint(server, "/state", legacyCode, "Legacy"),
+                snapshotOf(QJsonArray()
+                           << nodeObject(uidA, "A", 1, 20)
+                           << nodeObject(uidB, "B", 2, 2)),
+                "POST", &status);
+    CHECK(status == 200, "legacy concurrent publish must succeed");
+    const QJsonObject legacyRoot = QJsonDocument::fromJson(legacy).object();
+    const QString legacyState = legacyRoot.value("state").toString();
+    CHECK(legacyState.contains("\"x\":10") && legacyState.contains("\"y\":20"),
+          "legacy snapshots must preserve different fields of one object");
+
+    server.stop();
 }
 
 static void testHttpSession()
@@ -305,11 +464,118 @@ static void testHttpSession()
     CHECK(!server.isRunning(), "server must stop");
 }
 
+static void testClientRecoversFromHungPoll()
+{
+    // A fake relay that never answers the first GET /state.  The client must
+    // time it out, keep polling and apply the next snapshot instead of
+    // stopping document updates forever while cursor requests still work.
+    QTcpServer relay;
+    CHECK(relay.listen(QHostAddress::LocalHost, 0), "fake relay must listen");
+    if (!relay.isListening())
+        return;
+
+    QByteArray hungSocket;
+    int stateRequests = 0;
+    int cursorRequests = 0;
+    const QByteArray recovered = makeState("Recovered after timeout");
+
+    QObject::connect(&relay, &QTcpServer::newConnection, [&]() {
+        while (relay.hasPendingConnections())
+        {
+            QTcpSocket *socket = relay.nextPendingConnection();
+            QByteArray *buffer = new QByteArray;
+            QObject::connect(socket, &QTcpSocket::disconnected, socket, [socket, buffer]() {
+                delete buffer;
+                socket->deleteLater();
+            });
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket, buffer]() {
+                buffer->append(socket->readAll());
+                const int headerEnd = buffer->indexOf("\r\n\r\n");
+                if (headerEnd < 0)
+                    return;
+                const QByteArray head = buffer->left(headerEnd);
+                const QList<QByteArray> lines = head.split('\n');
+                if (lines.isEmpty())
+                    return;
+                const QList<QByteArray> first = lines.first().trimmed().split(' ');
+                if (first.size() < 2)
+                    return;
+                const QByteArray path = first.at(1).split('?').first();
+                int contentLength = 0;
+                for (const QByteArray &line : lines)
+                    if (line.toLower().startsWith("content-length:"))
+                        contentLength = line.mid(15).trimmed().toInt();
+                if (buffer->size() < headerEnd + 4 + contentLength)
+                    return;
+                buffer->clear();
+
+                if (path == "/cursor")
+                {
+                    ++cursorRequests;
+                    const QByteArray body = "{\"ok\":true,\"cursors\":[]}";
+                    QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                            + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+                    socket->write(response);
+                    socket->disconnectFromHost();
+                    return;
+                }
+                if (path != "/state")
+                {
+                    socket->disconnectFromHost();
+                    return;
+                }
+                ++stateRequests;
+                if (stateRequests == 1)
+                {
+                    // Hold the first poll open until the client times out.
+                    hungSocket = QByteArray::number(quintptr(socket), 16);
+                    return;
+                }
+                QJsonObject root;
+                root["revision"] = 1;
+                root["state"] = QString::fromUtf8(recovered);
+                root["participants"] = QJsonArray() << "Host";
+                root["cursors"] = QJsonArray();
+                const QByteArray body = QJsonDocument(root).toJson(QJsonDocument::Compact);
+                QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                        + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+                socket->write(response);
+                socket->disconnectFromHost();
+            });
+        }
+    });
+
+    MockEditor editor;
+    editor.state = makeState("Initial local");
+    CollabClient client;
+    QString error;
+    CHECK(client.join(QUrl(QString("http://127.0.0.1:%1").arg(relay.serverPort())),
+                      "ABC234", "Guest", &editor, &error),
+          qPrintable("hung-poll client must join: " + error));
+
+    QElapsedTimer timer;
+    timer.start();
+    while (!editor.state.contains("Recovered after timeout") && timer.elapsed() < 12000)
+    {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QThread::msleep(20);
+    }
+    CHECK(editor.state.contains("Recovered after timeout"),
+          "client must resume applying document updates after a hung poll");
+    CHECK(stateRequests >= 2, "client must retry /state after a poll timeout");
+    CHECK(cursorRequests >= 1, "cursor requests must continue independently");
+    CHECK(timer.elapsed() >= 3000, "first poll must actually have been held open");
+    client.leave();
+    relay.close();
+}
+
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
 
     testHttpSession();
+    testPatchProtocol();
+    testClientRecoversFromHungPoll();
 
     if (failures == 0)
     {

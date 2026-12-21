@@ -32,14 +32,16 @@ class EditorInterface;
  *
  *   GET  /info?code=XXXX                 – session metadata
  *   GET  /state?code=XXXX&since=N        – latest document snapshot
- *   POST /state?code=XXXX&name=NAME      – publish a snapshot
+ *   POST /state?code=XXXX&name=NAME      – publish a full snapshot (legacy)
+ *   POST /patch?code=XXXX&name=NAME      – publish changed fields only
  *   POST /cursor?code=XXXX&name=NAME     – publish a pointer position
  *   GET  /join?code=XXXX                 – human readable join page
  *
- * Clients exchange full JSON snapshots.  The host performs a three-way merge
- * using each peer's last published snapshot as a baseline, so concurrent
- * edits of different objects do not overwrite each other.  On the same object
- * the last writer wins.
+ * Current clients publish field-level patches, so concurrent edits of
+ * different objects or different fields of the same object never overwrite
+ * each other; on the same field the last writer wins.  Full snapshots are
+ * still merged field-by-field using each peer's last acknowledged snapshot
+ * as a baseline for backward compatibility.
  */
 class CollabServer : public QObject
 {
@@ -114,7 +116,10 @@ private:
                       const QByteArray &body);
 
     QByteArray currentState() const;
+    QByteArray applyPeerPatch(const QString &name, const QByteArray &patch,
+                              QString *error = 0);
     QByteArray mergePeerState(const QString &name, const QByteArray &snapshot, QString *error = 0);
+    void applyMergedState(const QByteArray &merged);
     void scheduleApply(int delayMs);
     void applyPendingState();
     QByteArray buildJoinPage(const QString &hostHeader = QString()) const;

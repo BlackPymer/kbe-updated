@@ -1158,6 +1158,15 @@ void SCgWindow::changeEvent(QEvent *event)
     QWidget::changeEvent(event);
     if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange)
         applyTheme();
+    else if (event->type() == QEvent::ActivationChange && !isActiveWindow() && mScene)
+    {
+        if ((QApplication::mouseButtons() &
+             (Qt::LeftButton | Qt::RightButton | Qt::MiddleButton)) == 0)
+        {
+            mScene->cancelUserInteraction();
+            mScene->cancelDrawing();
+        }
+    }
 }
 
 QByteArray SCgWindow::serializeDocument() const

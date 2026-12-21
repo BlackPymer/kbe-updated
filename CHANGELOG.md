@@ -1,5 +1,44 @@
 # Changelog — KBE Studio fork
 
+## 0.7.2 — field-level collaborative merge and reliable live updates
+
+### Fixed
+
+* Live sessions now merge concurrent edits instead of overwriting each other.
+  Clients publish field-level patches (`POST /patch`) that are applied to the
+  current document, so three or more participants can edit different objects
+  or different fields of the same object simultaneously without losing
+  changes.  On the same field the last writer wins; deletions win over
+  concurrent updates to the deleted object; additions and removals are
+  preserved.  Legacy full-snapshot uploads are still supported and merged
+  field-by-field.
+* Fixed participants silently missing remote document updates while their
+  cursors kept moving.  A client no longer marks a server revision as seen
+  when it skipped the snapshot because of a pending or deferred local change:
+  it merges its local edits onto the fetched state, uploads the remaining
+  patch and keeps the latest revision.  The host/relay now stores the merged
+  state (not the peer's stale upload) as the peer baseline.
+* Collaboration HTTP requests (document poll, upload and cursor) now time out
+  and retry instead of hanging forever and blocking document sync while cursor
+  traffic continued.  Stale mouse-press/drawing interaction flags are cleared
+  when the window loses focus or after a lost mouse release, and polling
+  resumes as soon as the interaction ends.
+* Deferred remote states now carry the editor baseline they were merged
+  against, so local edits made during a drag, arrow/contour drawing, modal
+  dialog or SCS debounce survive multiple intervening host revisions.
+
+### Added
+
+* Shared C++ snapshot/patch helpers (`collabstate.h/.cpp`) used by the embedded
+  host and HTTP client, with deterministic field diff/apply and three-way
+  merge.
+* Cloud relay (`BlackPymer/kbe-server`) now exposes `POST /patch` and uses the
+  same field-level merge; smoke/unit tests cover patch validation, concurrent
+  field edits, additions, deletions and no-op patches.
+* Regression tests for three participants editing different objects, two
+  participants editing different fields of one object, repeated concurrent
+  edits, deferred multi-revision updates and recovery from a hung poll.
+
 ## 0.7.1 — locked rooms, contour fixes and relay quota resilience
 
 ### Added

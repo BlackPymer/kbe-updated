@@ -504,6 +504,285 @@ static void testSimultaneousArrowAndScsEdits()
     server.stop();
 }
 
+static void testThreeParticipantFieldMerge()
+{
+    SCgWindow host("merge3-host");
+    SCgWindow guest1("merge3-guest1");
+    SCgWindow guest2("merge3-guest2");
+    host.setAttribute(Qt::WA_DeleteOnClose, false);
+    guest1.setAttribute(Qt::WA_DeleteOnClose, false);
+    guest2.setAttribute(Qt::WA_DeleteOnClose, false);
+    host.resize(1000, 700);
+    guest1.resize(1000, 700);
+    guest2.resize(1000, 700);
+    host.show();
+    guest1.show();
+    guest2.show();
+
+    SCgScene *hostScene = host.findChild<SCgScene*>();
+    SCgScene *g1Scene = guest1.findChild<SCgScene*>();
+    SCgScene *g2Scene = guest2.findChild<SCgScene*>();
+    CHECK(hostScene && g1Scene && g2Scene, "three-way merge test needs all scenes");
+    if (!hostScene || !g1Scene || !g2Scene)
+        return;
+
+    SCgNode *a = hostScene->createSCgNode(QPointF(100, 100));
+    a->setIdtfValue("merge_a");
+    SCgNode *b = hostScene->createSCgNode(QPointF(300, 100));
+    b->setIdtfValue("merge_b");
+    SCgNode *c = hostScene->createSCgNode(QPointF(500, 100));
+    c->setIdtfValue("merge_c");
+    host.undoStack()->clear();
+
+    CollabServer server;
+    QString error;
+    CHECK(server.start(0, &error), qPrintable("merge3 server: " + error));
+    server.setEditor(&host);
+    server.setLocalName("Host");
+    LiveForwardingObserver hostObserver(&server, 0);
+    host._setObserver(&hostObserver);
+
+    CollabClient client1;
+    CollabClient client2;
+    CHECK(client1.join(QUrl(QString("http://127.0.0.1:%1").arg(server.port())),
+                       server.code(), "Guest 1", &guest1, &error),
+          qPrintable("merge3 guest1: " + error));
+    CHECK(client2.join(QUrl(QString("http://127.0.0.1:%1").arg(server.port())),
+                       server.code(), "Guest 2", &guest2, &error),
+          qPrintable("merge3 guest2: " + error));
+    LiveForwardingObserver g1Observer(0, &client1);
+    LiveForwardingObserver g2Observer(0, &client2);
+    guest1._setObserver(&g1Observer);
+    guest2._setObserver(&g2Observer);
+    waitFor(1500);
+
+    SCgNode *hostA = findNodeByIdtf(hostScene, "merge_a");
+    SCgNode *g1B = findNodeByIdtf(g1Scene, "merge_b");
+    SCgNode *g2C = findNodeByIdtf(g2Scene, "merge_c");
+    CHECK(hostA && g1B && g2C, "all participants must have the initial graph");
+    if (!hostA || !g1B || !g2C)
+        return;
+
+    // Three participants edit three different objects at the same time.
+    hostScene->changeObjectPositionCommand(hostA, QPointF(150, 150));
+    g1Scene->changeObjectPositionCommand(g1B, QPointF(350, 180));
+    g2Scene->changeObjectPositionCommand(g2C, QPointF(550, 220));
+    waitFor(1800);
+
+    SCgNode *hA = findNodeByIdtf(hostScene, "merge_a");
+    SCgNode *hB = findNodeByIdtf(hostScene, "merge_b");
+    SCgNode *hC = findNodeByIdtf(hostScene, "merge_c");
+    SCgNode *gA = findNodeByIdtf(g1Scene, "merge_a");
+    SCgNode *gB = findNodeByIdtf(g1Scene, "merge_b");
+    SCgNode *gC = findNodeByIdtf(g1Scene, "merge_c");
+    SCgNode *tA = findNodeByIdtf(g2Scene, "merge_a");
+    SCgNode *tB = findNodeByIdtf(g2Scene, "merge_b");
+    SCgNode *tC = findNodeByIdtf(g2Scene, "merge_c");
+    CHECK(hA && hB && hC && gA && gB && gC && tA && tB && tC,
+          "all objects must survive three concurrent edits");
+    if (hA && hB && hC && gA && gB && gC && tA && tB && tC)
+    {
+        CHECK(pointsNear(gA->scenePos(), QPointF(150, 150)) &&
+              pointsNear(tA->scenePos(), QPointF(150, 150)),
+              "host edit must reach both guests");
+        CHECK(pointsNear(hB->scenePos(), QPointF(350, 180)) &&
+              pointsNear(tB->scenePos(), QPointF(350, 180)),
+              "guest 1 edit must reach host and guest 2");
+        CHECK(pointsNear(hC->scenePos(), QPointF(550, 220)) &&
+              pointsNear(gC->scenePos(), QPointF(550, 220)),
+              "guest 2 edit must reach host and guest 1");
+    }
+    CHECK(host.serializeDocument() == guest1.serializeDocument() &&
+          host.serializeDocument() == guest2.serializeDocument(),
+          "three participants must converge");
+
+    // Host moves node A while guest 1 renames the same node concurrently.
+    // Field-level patches must preserve both changes.
+    hostA = findNodeByIdtf(hostScene, "merge_a");
+    SCgNode *g1A = findNodeByIdtf(g1Scene, "merge_a");
+    CHECK(hostA && g1A, "node A must exist before the field merge");
+    if (!hostA || !g1A)
+        return;
+    hostScene->changeObjectPositionCommand(hostA, QPointF(180, 190));
+    g1A->setIdtfValue("merge_a_renamed");
+    client1.notifyLocalChange();
+    waitFor(1800);
+
+    SCgNode *hRenamed = findNodeByIdtf(hostScene, "merge_a_renamed");
+    SCgNode *gRenamed = findNodeByIdtf(g1Scene, "merge_a_renamed");
+    SCgNode *tRenamed = findNodeByIdtf(g2Scene, "merge_a_renamed");
+    CHECK(hRenamed && gRenamed && tRenamed,
+          "concurrent idtf change must survive on all participants");
+    if (hRenamed && gRenamed && tRenamed)
+    {
+        CHECK(pointsNear(hRenamed->scenePos(), QPointF(180, 190)) &&
+              pointsNear(gRenamed->scenePos(), QPointF(180, 190)) &&
+              pointsNear(tRenamed->scenePos(), QPointF(180, 190)),
+              "concurrent position change of the same object must survive");
+    }
+    CHECK(host.serializeDocument() == guest1.serializeDocument() &&
+          host.serializeDocument() == guest2.serializeDocument(),
+          "participants must converge after a field-level merge");
+
+    // Sequential edits of the same field: the later writer wins everywhere.
+    hostScene->changeObjectPositionCommand(
+                findNodeByIdtf(hostScene, "merge_a_renamed"), QPointF(200, 200));
+    waitFor(700);
+    g2Scene->changeObjectPositionCommand(
+                findNodeByIdtf(g2Scene, "merge_a_renamed"), QPointF(220, 210));
+    waitFor(1800);
+    hRenamed = findNodeByIdtf(hostScene, "merge_a_renamed");
+    gRenamed = findNodeByIdtf(g1Scene, "merge_a_renamed");
+    tRenamed = findNodeByIdtf(g2Scene, "merge_a_renamed");
+    CHECK(hRenamed && gRenamed && tRenamed &&
+          pointsNear(hRenamed->scenePos(), QPointF(220, 210)) &&
+          pointsNear(gRenamed->scenePos(), QPointF(220, 210)) &&
+          pointsNear(tRenamed->scenePos(), QPointF(220, 210)),
+          "last writer must win for the same field");
+    CHECK(host.serializeDocument() == guest1.serializeDocument() &&
+          host.serializeDocument() == guest2.serializeDocument(),
+          "participants must converge after same-field edits");
+
+    guest1._setObserver(0);
+    guest2._setObserver(0);
+    host._setObserver(0);
+    client1.leave();
+    client2.leave();
+    server.stop();
+}
+
+static void testRepeatedConcurrentEdits()
+{
+    SCgWindow host("repeat-host");
+    SCgWindow guest("repeat-guest");
+    host.setAttribute(Qt::WA_DeleteOnClose, false);
+    guest.setAttribute(Qt::WA_DeleteOnClose, false);
+    host.resize(1000, 700);
+    guest.resize(1000, 700);
+    host.show();
+    guest.show();
+
+    SCgScene *hostScene = host.findChild<SCgScene*>();
+    SCgScene *guestScene = guest.findChild<SCgScene*>();
+    CHECK(hostScene && guestScene, "repeat test needs both scenes");
+    if (!hostScene || !guestScene)
+        return;
+
+    SCgNode *a = hostScene->createSCgNode(QPointF(100, 100));
+    a->setIdtfValue("repeat_a");
+    SCgNode *b = hostScene->createSCgNode(QPointF(400, 100));
+    b->setIdtfValue("repeat_b");
+    host.undoStack()->clear();
+
+    CollabServer server;
+    QString error;
+    CHECK(server.start(0, &error), qPrintable("repeat server: " + error));
+    server.setEditor(&host);
+    server.setLocalName("Host");
+    LiveForwardingObserver hostObserver(&server, 0);
+    host._setObserver(&hostObserver);
+
+    CollabClient client;
+    CHECK(client.join(QUrl(QString("http://127.0.0.1:%1").arg(server.port())),
+                      server.code(), "Guest", &guest, &error),
+          qPrintable("repeat guest: " + error));
+    LiveForwardingObserver guestObserver(0, &client);
+    guest._setObserver(&guestObserver);
+    waitFor(1300);
+
+    QPointF lastA;
+    QPointF lastB;
+    for (int i = 0; i < 10; ++i)
+    {
+        SCgNode *hostA = findNodeByIdtf(hostScene, "repeat_a");
+        SCgNode *guestB = findNodeByIdtf(guestScene, "repeat_b");
+        CHECK(hostA && guestB, "nodes must stay available during repeated edits");
+        if (!hostA || !guestB)
+            return;
+        lastA = QPointF(100 + i * 13, 100 + i * 7);
+        lastB = QPointF(400 + i * 11, 100 + i * 5);
+        hostScene->changeObjectPositionCommand(hostA, lastA);
+        guestScene->changeObjectPositionCommand(guestB, lastB);
+        waitFor(240);
+    }
+    waitFor(1800);
+
+    SCgNode *hA = findNodeByIdtf(hostScene, "repeat_a");
+    SCgNode *gA = findNodeByIdtf(guestScene, "repeat_a");
+    SCgNode *hB = findNodeByIdtf(hostScene, "repeat_b");
+    SCgNode *gB = findNodeByIdtf(guestScene, "repeat_b");
+    CHECK(hA && gA && hB && gB, "nodes must survive repeated concurrent edits");
+    if (hA && gA && hB && gB)
+    {
+        CHECK(pointsNear(hA->scenePos(), lastA) && pointsNear(gA->scenePos(), lastA),
+              "latest host edit must reach both participants");
+        CHECK(pointsNear(hB->scenePos(), lastB) && pointsNear(gB->scenePos(), lastB),
+              "latest guest edit must reach both participants");
+    }
+    CHECK(host.serializeDocument() == guest.serializeDocument(),
+          "participants must converge after repeated concurrent edits");
+
+    // While the guest is interacting, several host revisions arrive.  None
+    // of them may be marked as seen while the remote state is deferred.
+    SCgView *guestView = guest.findChild<SCgView*>();
+    SCgNode *hostA = findNodeByIdtf(hostScene, "repeat_a");
+    CHECK(guestView && hostA, "guest view and host node must exist");
+    if (guestView && hostA)
+    {
+        const QPointF downPos = findNodeByIdtf(guestScene, "repeat_b")->scenePos();
+        QGraphicsSceneMouseEvent press(QEvent::GraphicsSceneMousePress);
+        press.setScenePos(downPos);
+        press.setButton(Qt::LeftButton);
+        press.setButtons(Qt::LeftButton);
+        press.setButtonDownScenePos(Qt::LeftButton, downPos);
+        press.setLastScenePos(downPos);
+        press.setWidget(guestView->viewport());
+        press.setAccepted(false);
+        QApplication::sendEvent(guestScene, &press);
+
+        hostScene->changeObjectPositionCommand(hostA, QPointF(700, 700));
+        waitFor(300);
+        hostScene->changeObjectPositionCommand(
+                    findNodeByIdtf(hostScene, "repeat_a"), QPointF(750, 720));
+        waitFor(300);
+        SCgNode *guestB = findNodeByIdtf(guestScene, "repeat_b");
+        guestScene->changeObjectPositionCommand(guestB, QPointF(450, 450));
+        waitFor(500);
+
+        QGraphicsSceneMouseEvent release(QEvent::GraphicsSceneMouseRelease);
+        release.setScenePos(QPointF(450, 450));
+        release.setLastScenePos(QPointF(450, 450));
+        release.setButton(Qt::LeftButton);
+        release.setButtons(Qt::NoButton);
+        release.setButtonDownScenePos(Qt::LeftButton, downPos);
+        release.setWidget(guestView->viewport());
+        release.setAccepted(false);
+        QApplication::sendEvent(guestScene, &release);
+        waitFor(2000);
+
+        SCgNode *hA2 = findNodeByIdtf(hostScene, "repeat_a");
+        SCgNode *gA2 = findNodeByIdtf(guestScene, "repeat_a");
+        SCgNode *hB2 = findNodeByIdtf(hostScene, "repeat_b");
+        SCgNode *gB2 = findNodeByIdtf(guestScene, "repeat_b");
+        CHECK(hA2 && gA2 && hB2 && gB2,
+              "deferred multi-revision test must keep all nodes");
+        if (hA2 && gA2 && hB2 && gB2)
+        {
+            CHECK(pointsNear(gA2->scenePos(), QPointF(750, 720)),
+                  "guest must receive the latest host revision after interaction");
+            CHECK(pointsNear(hB2->scenePos(), QPointF(450, 450)),
+                  "guest edit made during interaction must merge back");
+        }
+        CHECK(host.serializeDocument() == guest.serializeDocument(),
+              "participants must converge after deferred updates");
+    }
+
+    guest._setObserver(0);
+    host._setObserver(0);
+    client.leave();
+    server.stop();
+}
+
 static void testLocalRoomPassword()
 {
     SCgWindow hostWindow("password-host");
@@ -829,6 +1108,8 @@ int main(int argc, char *argv[])
     testHostDrawingKeepsGuestEdit();
     testScsEditKeepsDuplicateNodesOnline();
     testSimultaneousArrowAndScsEdits();
+    testThreeParticipantFieldMerge();
+    testRepeatedConcurrentEdits();
     testLocalRoomPassword();
 
     if (failures == 0)

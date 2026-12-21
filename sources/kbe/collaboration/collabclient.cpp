@@ -5,6 +5,7 @@
  */
 
 #include "collabclient.h"
+#include "collabstate.h"
 
 #include "interfaces/editorinterface.h"
 
@@ -19,6 +20,29 @@
 #include <QUrlQuery>
 
 namespace {
+
+const int kRequestTimeoutMs = 7000;
+
+QNetworkRequest makeRequest(const QUrl &url)
+{
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("KBE-Studio"));
+    return request;
+}
+
+void armRequestTimeout(QNetworkReply *reply, int timeoutMs = kRequestTimeoutMs)
+{
+    if (!reply)
+        return;
+    QTimer *timer = new QTimer(reply);
+    timer->setSingleShot(true);
+    QObject::connect(timer, &QTimer::timeout, reply, [reply]() {
+        if (reply)
+            reply->abort();
+    });
+    QObject::connect(reply, &QNetworkReply::finished, timer, &QTimer::stop);
+    timer->start(timeoutMs);
+}
 
 QVector<CollaborationCursor> parseCursors(const QJsonObject &response)
 {
@@ -44,56 +68,6 @@ QVector<CollaborationCursor> parseCursors(const QJsonObject &response)
     return cursors;
 }
 
-QMap<QString, QJsonObject> stateObjectsByUid(const QJsonObject &root)
-{
-    QMap<QString, QJsonObject> result;
-    const QJsonArray objects = root.value("objects").toArray();
-    for (const QJsonValue &value : objects)
-    {
-        const QJsonObject object = value.toObject();
-        const QString uid = object.value("uid").toString();
-        if (!uid.isEmpty())
-            result[uid] = object;
-    }
-    return result;
-}
-
-QByteArray mergeClientState(const QByteArray &baselineBytes,
-                            const QByteArray &incomingBytes,
-                            const QByteArray &targetBytes)
-{
-    const QJsonDocument incomingDoc = QJsonDocument::fromJson(incomingBytes);
-    const QJsonDocument targetDoc = QJsonDocument::fromJson(targetBytes);
-    const QJsonDocument baselineDoc = QJsonDocument::fromJson(baselineBytes);
-    if (!incomingDoc.isObject() || !targetDoc.isObject() || !baselineDoc.isObject())
-        return QByteArray();
-
-    QJsonObject targetRoot = targetDoc.object();
-    if (targetRoot.value("format").toString() != QStringLiteral("kbe-state") ||
-        !targetRoot.value("objects").isArray())
-        return QByteArray();
-
-    QMap<QString, QJsonObject> targetObjects = stateObjectsByUid(targetRoot);
-    const QMap<QString, QJsonObject> incomingObjects = stateObjectsByUid(incomingDoc.object());
-    const QMap<QString, QJsonObject> baselineObjects = stateObjectsByUid(baselineDoc.object());
-
-    for (auto it = incomingObjects.constBegin(); it != incomingObjects.constEnd(); ++it)
-    {
-        if (!baselineObjects.contains(it.key()) ||
-            baselineObjects.value(it.key()) != it.value())
-            targetObjects[it.key()] = it.value();
-    }
-    for (auto it = baselineObjects.constBegin(); it != baselineObjects.constEnd(); ++it)
-        if (!incomingObjects.contains(it.key()))
-            targetObjects.remove(it.key());
-
-    QJsonArray objects;
-    for (const QJsonObject &object : targetObjects)
-        objects.append(object);
-    targetRoot["objects"] = objects;
-    return QJsonDocument(targetRoot).toJson(QJsonDocument::Compact);
-}
-
 } // namespace
 
 CollabClient::CollabClient(QObject *parent)
@@ -113,6 +87,7 @@ CollabClient::CollabClient(QObject *parent)
     , mConnected(false)
     , mPendingLocalChange(false)
     , mCursorUnsupported(false)
+    , mUploadSnapshotFallback(false)
     , mLastCursorSentMs(0)
     , mEditor(0)
 {
@@ -181,17 +156,22 @@ bool CollabClient::join(const QUrl &serverUrl, const QString &code, const QStrin
         mName = tr("Guest");
     mEditor = editor;
     mRevision = -1;
-    mLastSent = editor->serializeDocument();
+    mServerState = editor->serializeDocument();
+    if (mServerState.trimmed().isEmpty())
+        mServerState = CollabState::emptySnapshot();
     mParticipants.clear();
     mCursors.clear();
     mJoined = true;
     mConnected = false;
     mPendingLocalChange = false;
     mCursorUnsupported = false;
+    mUploadSnapshotFallback = false;
     mLastCursorBody.clear();
     mLastCursorSentMs = 0;
     mDeferredRemoteState.clear();
+    mDeferredBaseState.clear();
     mDeferredRevision = -1;
+    mUploadEditorState.clear();
     mDeferredTimer->stop();
 
     // The first poll fetches the whole document.  The connected() signal is
@@ -214,31 +194,39 @@ void CollabClient::leave()
     mCursorTimer->stop();
     mDeferredTimer->stop();
 
-    if (mPollReply)
+    if (QNetworkReply *reply = mPollReply)
     {
-        mPollReply->abort();
         mPollReply = 0;
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
     }
-    if (mUploadReply)
+    if (QNetworkReply *reply = mUploadReply)
     {
-        mUploadReply->abort();
         mUploadReply = 0;
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
     }
-    if (mCursorReply)
+    if (QNetworkReply *reply = mCursorReply)
     {
-        mCursorReply->abort();
         mCursorReply = 0;
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
     }
 
     const bool hadCursors = !mCursors.isEmpty();
     mEditor = 0;
     mPassword.clear();
     mRevision = -1;
-    mLastSent.clear();
+    mServerState.clear();
     mLastCursorBody.clear();
     mLastCursorSentMs = 0;
     mCursorUnsupported = false;
+    mUploadSnapshotFallback = false;
     mDeferredRemoteState.clear();
+    mDeferredBaseState.clear();
     mUploadEditorState.clear();
     mDeferredRevision = -1;
     mParticipants.clear();
@@ -298,11 +286,21 @@ void CollabClient::notifyLocalChange()
     const QByteArray state = mEditor->serializeDocument();
     if (state.isEmpty())
         return;
-    if (state == mLastSent && mDeferredRemoteState.isEmpty())
-        return;
 
-    // A remote snapshot must not overwrite a local edit that has not been
-    // published yet.
+    // A local edit that reverted the document to the server baseline needs no
+    // upload, unless an upload is already in flight (its response must be
+    // reconciled with the reverted editor) or a remote state is deferred.
+    if (mDeferredRemoteState.isEmpty() && !mUploadReply)
+    {
+        QJsonObject patch;
+        if (CollabState::diffSnapshots(mServerState, state, &patch) &&
+            CollabState::patchIsEmpty(patch))
+        {
+            mPendingLocalChange = false;
+            return;
+        }
+    }
+
     mPendingLocalChange = true;
     mUploadTimer->start();
 }
@@ -311,7 +309,10 @@ void CollabClient::publishCurrentState()
 {
     if (!mJoined || !mEditor)
         return;
-    mLastSent.clear();
+
+    // Seed a freshly created (empty) room: diff the whole document against
+    // an empty snapshot and publish it as one patch.
+    mServerState = CollabState::emptySnapshot();
     mPendingLocalChange = true;
     mUploadTimer->start(0);
 }
@@ -334,8 +335,9 @@ QUrl CollabClient::endpoint(const QString &path) const
 
 void CollabClient::fetchInfo()
 {
-    QNetworkRequest request(endpoint(QStringLiteral("/info")));
+    QNetworkRequest request(makeRequest(endpoint(QStringLiteral("/info"))));
     QNetworkReply *reply = mNetwork->get(request);
+    armRequestTimeout(reply);
     connect(reply, &QNetworkReply::finished, reply, &QNetworkReply::deleteLater);
 }
 
@@ -343,10 +345,13 @@ void CollabClient::poll()
 {
     if (!mJoined || mPollReply)
         return;
+    if (!mDeferredRemoteState.isEmpty())
+        return;
     if (mEditor && !mEditor->canAcceptRemoteState())
         return;
 
-    mPollReply = mNetwork->get(QNetworkRequest(endpoint(QStringLiteral("/state"))));
+    mPollReply = mNetwork->get(makeRequest(endpoint(QStringLiteral("/state"))));
+    armRequestTimeout(mPollReply);
     connect(mPollReply, &QNetworkReply::finished, this, &CollabClient::onPollFinished);
 }
 
@@ -355,31 +360,58 @@ void CollabClient::upload()
     if (!mJoined || !mEditor || mUploadReply)
         return;
 
-    const QByteArray editorState = mEditor->serializeDocument();
-    if (editorState.isEmpty())
-        return;
-
-    QByteArray state = editorState;
     if (!mDeferredRemoteState.isEmpty())
     {
-        const QByteArray merged = mergeClientState(mLastSent, editorState,
-                                                   mDeferredRemoteState);
-        if (!merged.isEmpty())
-            state = merged;
-    }
-
-    if (state == mLastSent)
-    {
-        mPendingLocalChange = false;
-        if (!mDeferredRemoteState.isEmpty())
+        if (mEditor->canAcceptRemoteState())
             mDeferredTimer->start(0);
         return;
     }
 
-    QNetworkRequest request(endpoint(QStringLiteral("/state")));
+    // Never upload while the editor is in the middle of a gesture or an SCS
+    // edit conversion.  Try again shortly; the local document remains intact.
+    if (!mEditor->canAcceptRemoteState())
+    {
+        mUploadTimer->start(100);
+        return;
+    }
+
+    const QByteArray editorState = mEditor->serializeDocument();
+    if (editorState.isEmpty())
+        return;
+
+    QJsonObject patch;
+    QString error;
+    if (!CollabState::diffSnapshots(mServerState, editorState, &patch, &error))
+    {
+        emit errorOccurred(error);
+        mPendingLocalChange = false;
+        return;
+    }
+    if (CollabState::patchIsEmpty(patch))
+    {
+        mPendingLocalChange = false;
+        return;
+    }
+
+    QNetworkRequest request = makeRequest(endpoint(QStringLiteral("/patch")));
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     mUploadEditorState = editorState;
-    mUploadReply = mNetwork->post(request, state);
+    mUploadSnapshotFallback = false;
+    mUploadReply = mNetwork->post(request,
+                                 QJsonDocument(patch).toJson(QJsonDocument::Compact));
+    armRequestTimeout(mUploadReply);
+    connect(mUploadReply, &QNetworkReply::finished, this, &CollabClient::onUploadFinished);
+}
+
+void CollabClient::uploadSnapshotFallback(const QByteArray &editorState)
+{
+    if (!mJoined || !mEditor)
+        return;
+    QNetworkRequest request = makeRequest(endpoint(QStringLiteral("/state")));
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    mUploadSnapshotFallback = true;
+    mUploadReply = mNetwork->post(request, editorState);
+    armRequestTimeout(mUploadReply);
     connect(mUploadReply, &QNetworkReply::finished, this, &CollabClient::onUploadFinished);
 }
 
@@ -406,9 +438,10 @@ void CollabClient::sendCursor()
     mLastCursorBody = json;
     mLastCursorSentMs = now;
 
-    QNetworkRequest request(endpoint(QStringLiteral("/cursor")));
+    QNetworkRequest request = makeRequest(endpoint(QStringLiteral("/cursor")));
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     mCursorReply = mNetwork->post(request, json);
+    armRequestTimeout(mCursorReply);
     connect(mCursorReply, &QNetworkReply::finished,
             this, &CollabClient::onCursorFinished);
 }
@@ -422,13 +455,16 @@ void CollabClient::onCursorFinished()
 
     const int status = reply->attribute(
                 QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QNetworkReply::NetworkError netError = reply->error();
+    const QByteArray body = reply->readAll();
+    reply->deleteLater();
     if (status == 401)
     {
-        failAuthentication(reply->readAll());
+        failAuthentication(body);
         return;
     }
-    if (reply->error() != QNetworkReply::NoError &&
-        reply->error() != QNetworkReply::OperationCanceledError &&
+    if (netError != QNetworkReply::NoError &&
+        netError != QNetworkReply::OperationCanceledError &&
         (status == 403 || status == 404 || status == 405))
     {
         // Older hosts do not implement /cursor.  Keep document syncing and
@@ -440,7 +476,7 @@ void CollabClient::onCursorFinished()
     {
         // Hosts include the current cursor table in the cursor response, so
         // moving the local pointer also refreshes remote pointers quickly.
-        const QJsonObject response = QJsonDocument::fromJson(reply->readAll()).object();
+        const QJsonObject response = QJsonDocument::fromJson(body).object();
         if (response.contains("cursors"))
         {
             const QVector<CollaborationCursor> cursors = parseCursors(response);
@@ -451,7 +487,6 @@ void CollabClient::onCursorFinished()
             }
         }
     }
-    reply->deleteLater();
 }
 
 static QString authErrorMessage(const QByteArray &body)
@@ -473,6 +508,16 @@ void CollabClient::failAuthentication(const QByteArray &body)
     emit errorOccurred(message);
 }
 
+void CollabClient::deferRemoteState(const QByteArray &state, int revision,
+                                    const QByteArray &baseState)
+{
+    mDeferredRemoteState = state;
+    mDeferredRevision = revision;
+    mDeferredBaseState = baseState;
+    mUploadTimer->stop();
+    mDeferredTimer->start();
+}
+
 void CollabClient::onPollFinished()
 {
     QNetworkReply *reply = mPollReply;
@@ -480,20 +525,24 @@ void CollabClient::onPollFinished()
     if (!reply)
         return;
 
-    reply->deleteLater();
-
     const int httpStatus = reply->attribute(
                 QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QNetworkReply::NetworkError netError = reply->error();
+    const QString errorString = reply->errorString();
+    const QByteArray body = (netError == QNetworkReply::OperationCanceledError)
+            ? QByteArray() : reply->readAll();
+    reply->deleteLater();
+
     if (httpStatus == 401 || httpStatus == 403)
     {
-        failAuthentication(reply->readAll());
+        failAuthentication(body);
         return;
     }
 
-    if (reply->error() != QNetworkReply::NoError)
+    if (netError != QNetworkReply::NoError)
     {
-        if (reply->error() != QNetworkReply::OperationCanceledError)
-            emit errorOccurred(reply->errorString());
+        if (netError != QNetworkReply::OperationCanceledError)
+            emit errorOccurred(errorString);
         return;
     }
 
@@ -503,7 +552,7 @@ void CollabClient::onPollFinished()
         emit connected();
     }
 
-    const QJsonDocument document = QJsonDocument::fromJson(reply->readAll());
+    const QJsonDocument document = QJsonDocument::fromJson(body);
     const QJsonObject response = document.object();
 
     const QStringList participants = [&response]() {
@@ -529,27 +578,75 @@ void CollabClient::onPollFinished()
         }
     }
 
-    // While a local edit is queued/in flight, ignore remote snapshots: the
-    // upload response will contain the authoritative merged document.
-    bool revisionKnown = true;
-    if (response.contains("state") && !mPendingLocalChange)
+    const int revision = response.value("revision").toInt(mRevision);
+    if (response.contains("state"))
     {
         const QByteArray state = response.value("state").toString().toUtf8();
-        if (mEditor && !mEditor->canAcceptRemoteState())
+        if (state.isEmpty())
+            return;
+
+        // An upload is in flight.  Its response carries the authoritative
+        // merged document; do not advance mRevision here so the state is
+        // fetched again if the upload fails.
+        if (mUploadReply)
+            return;
+
+        if (!mEditor)
+            return;
+
+        if (!mEditor->canAcceptRemoteState())
         {
-            // A modal dialog, context menu or mouse gesture owns the current
-            // objects.  Keep the latest server snapshot and apply it later.
-            mDeferredRemoteState = state;
-            mDeferredRevision = response.value("revision").toInt();
-            mDeferredTimer->start();
-            revisionKnown = false;
+            deferRemoteState(state, revision, mServerState);
+            return;
         }
-        else if (!applyServerState(state))
-            revisionKnown = false;
+
+        const bool hadPending = mPendingLocalChange;
+        QByteArray merged = state;
+        if (hadPending)
+        {
+            QJsonObject localPatch;
+            const QByteArray editorState = mEditor->serializeDocument();
+            if (CollabState::diffSnapshots(mServerState, editorState, &localPatch) &&
+                !CollabState::patchIsEmpty(localPatch))
+            {
+                QByteArray mergedState;
+                if (CollabState::applyPatch(state, localPatch, &mergedState))
+                    merged = mergedState;
+            }
+        }
+
+        if (!applyEditorState(merged))
+        {
+            if (mEditor && !mEditor->canAcceptRemoteState())
+                deferRemoteState(state, revision, mServerState);
+            // Otherwise leave mRevision unchanged so the state is retried.
+            return;
+        }
+
+        mServerState = state;
+        mRevision = revision;
+
+        if (hadPending)
+        {
+            QJsonObject remaining;
+            const QByteArray editorNow = mEditor->serializeDocument();
+            if (CollabState::diffSnapshots(mServerState, editorNow, &remaining) &&
+                CollabState::patchIsEmpty(remaining))
+            {
+                mPendingLocalChange = false;
+            }
+            else if (mJoined && !mUploadTimer->isActive())
+            {
+                mPendingLocalChange = true;
+                mUploadTimer->start();
+            }
+        }
+        return;
     }
 
-    if (response.contains("revision") && revisionKnown)
-        mRevision = response.value("revision").toInt();
+    // No state in the response means the server revision matched `since`.
+    if (response.contains("revision") && !mUploadReply)
+        mRevision = revision;
 }
 
 void CollabClient::onUploadFinished()
@@ -559,119 +656,140 @@ void CollabClient::onUploadFinished()
     if (!reply)
         return;
 
-    reply->deleteLater();
-
     const int httpStatus = reply->attribute(
                 QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QNetworkReply::NetworkError netError = reply->error();
+    const QString errorString = reply->errorString();
+    const QByteArray body = (netError == QNetworkReply::OperationCanceledError)
+            ? QByteArray() : reply->readAll();
+    reply->deleteLater();
+
     if (httpStatus == 401 || httpStatus == 403)
     {
-        failAuthentication(reply->readAll());
+        failAuthentication(body);
         return;
     }
 
-    if (reply->error() != QNetworkReply::NoError)
+    // Compatibility with hosts that predate field-level patches.
+    if ((httpStatus == 404 || httpStatus == 405) && !mUploadSnapshotFallback)
     {
-        if (reply->error() != QNetworkReply::OperationCanceledError)
-            emit errorOccurred(reply->errorString());
+        const QByteArray uploaded = mUploadEditorState;
+        uploadSnapshotFallback(uploaded);
+        return;
+    }
+
+    if (netError != QNetworkReply::NoError)
+    {
+        if (netError != QNetworkReply::OperationCanceledError)
+            emit errorOccurred(errorString);
 
         // Retry later; the change is still pending.
+        mUploadSnapshotFallback = false;
         mPendingLocalChange = true;
         if (mJoined)
             mUploadTimer->start(1200);
         return;
     }
 
-    mPendingLocalChange = false;
+    mUploadSnapshotFallback = false;
     const QByteArray uploadedEditorState = mUploadEditorState;
     mUploadEditorState.clear();
-    const bool editorChangedDuringUpload =
-            mEditor && !uploadedEditorState.isEmpty() &&
-            mEditor->serializeDocument() != uploadedEditorState;
 
-    const QJsonDocument document = QJsonDocument::fromJson(reply->readAll());
-    const QJsonObject response = document.object();
-    const int revision = response.value("revision").toInt();
-    if (response.contains("state"))
+    const QJsonObject response = QJsonDocument::fromJson(body).object();
+    const QByteArray serverState = response.value("state").toString().toUtf8();
+    const int revision = response.value("revision").toInt(mRevision);
+    if (serverState.isEmpty() || !mEditor)
     {
-        QByteArray state = response.value("state").toString().toUtf8();
-        if (mEditor && !mEditor->canAcceptRemoteState())
+        mPendingLocalChange = true;
+        if (mJoined)
+            mUploadTimer->start(1200);
+        return;
+    }
+
+    const QByteArray currentEditorState = mEditor->serializeDocument();
+    const bool editorChangedDuringUpload = !uploadedEditorState.isEmpty() &&
+            currentEditorState != uploadedEditorState;
+
+    if (!mEditor->canAcceptRemoteState())
+    {
+        deferRemoteState(serverState, revision, uploadedEditorState);
+        mPendingLocalChange = true;
+        return;
+    }
+
+    QByteArray merged = serverState;
+    QJsonObject afterPatch;
+    bool hasAfterPatch = false;
+    if (editorChangedDuringUpload &&
+        CollabState::diffSnapshots(uploadedEditorState, currentEditorState, &afterPatch) &&
+        !CollabState::patchIsEmpty(afterPatch))
+    {
+        QByteArray mergedState;
+        if (CollabState::applyPatch(serverState, afterPatch, &mergedState))
         {
-            mDeferredRemoteState = state;
-            mDeferredRevision = revision;
-            mDeferredTimer->start();
-        }
-        else
-        {
-            if (editorChangedDuringUpload && mEditor)
-            {
-                const QByteArray merged = mergeClientState(
-                            uploadedEditorState, mEditor->serializeDocument(), state);
-                if (!merged.isEmpty())
-                {
-                    const QByteArray serverState = state;
-                    applyServerState(merged);
-                    // The server has not seen the newer local edit yet; keep
-                    // the server snapshot as baseline so upload() sends it.
-                    mLastSent = serverState;
-                    state = serverState;
-                }
-                else
-                    applyServerState(state);
-            }
-            else
-                applyServerState(state);
+            merged = mergedState;
+            hasAfterPatch = true;
         }
     }
 
-    if (response.contains("revision"))
-        mRevision = revision;
+    if (!applyEditorState(merged))
+    {
+        if (mEditor && !mEditor->canAcceptRemoteState())
+            deferRemoteState(serverState, revision, uploadedEditorState);
+        mPendingLocalChange = true;
+        if (mJoined)
+            mUploadTimer->start(1200);
+        return;
+    }
 
-    if (editorChangedDuringUpload && mJoined)
+    mDeferredRemoteState.clear();
+    mDeferredBaseState.clear();
+    mDeferredRevision = -1;
+    mDeferredTimer->stop();
+    mServerState = serverState;
+    mRevision = revision;
+
+    if (hasAfterPatch)
+    {
+        mPendingLocalChange = true;
+        mUploadTimer->start();
+        return;
+    }
+
+    QJsonObject remaining;
+    if (CollabState::diffSnapshots(mServerState, mEditor->serializeDocument(), &remaining) &&
+        CollabState::patchIsEmpty(remaining))
+    {
+        mPendingLocalChange = false;
+    }
+    else
     {
         mPendingLocalChange = true;
         mUploadTimer->start();
     }
 }
 
-bool CollabClient::applyServerState(const QByteArray &state)
+bool CollabClient::applyEditorState(const QByteArray &state)
 {
     if (!mEditor || state.isEmpty())
         return false;
 
-    if (mEditor->serializeDocument() == state)
-    {
-        mLastSent = state;
-        if (mDeferredRemoteState == state)
-        {
-            mDeferredRemoteState.clear();
-            mDeferredRevision = -1;
-        }
+    const QByteArray current = mEditor->serializeDocument();
+    if (current == state)
         return true;
-    }
+    QJsonObject patch;
+    if (CollabState::diffSnapshots(current, state, &patch) &&
+        CollabState::patchIsEmpty(patch))
+        return true;
 
     if (!mEditor->canAcceptRemoteState())
-    {
-        mDeferredRemoteState = state;
-        mDeferredTimer->start();
         return false;
-    }
 
     // Replacing the local document emits ContentChanged; do not echo it back.
     mApplyingRemote = true;
     const bool ok = mEditor->deserializeDocument(state);
     mApplyingRemote = false;
-
-    if (ok)
-    {
-        mLastSent = state;
-        mDeferredRemoteState.clear();
-        mDeferredRevision = -1;
-        mDeferredTimer->stop();
-        emit stateApplied(true);
-    }
-    else
-        emit stateApplied(false);
-
+    emit stateApplied(ok);
     return ok;
 }
 
@@ -682,6 +800,7 @@ void CollabClient::tryApplyDeferredState()
     if (!mJoined || !mEditor)
     {
         mDeferredRemoteState.clear();
+        mDeferredBaseState.clear();
         mDeferredRevision = -1;
         return;
     }
@@ -690,23 +809,56 @@ void CollabClient::tryApplyDeferredState()
         mDeferredTimer->start();
         return;
     }
-    if (mPendingLocalChange)
+
+    const QByteArray remote = mDeferredRemoteState;
+    const int revision = mDeferredRevision;
+    const QByteArray base = mDeferredBaseState.isEmpty() ? mServerState
+                                                         : mDeferredBaseState;
+    const QByteArray editorState = mEditor->serializeDocument();
+
+    QByteArray merged = remote;
+    QJsonObject localPatch;
+    if (CollabState::diffSnapshots(base, editorState, &localPatch) &&
+        !CollabState::patchIsEmpty(localPatch))
     {
-        // upload() merges the local edit with the deferred server snapshot.
-        if (!mUploadReply && !mUploadTimer->isActive())
-            mUploadTimer->start();
+        QByteArray mergedState;
+        if (CollabState::applyPatch(remote, localPatch, &mergedState))
+            merged = mergedState;
+    }
+
+    if (!applyEditorState(merged))
+    {
+        if (mEditor && !mEditor->canAcceptRemoteState())
+        {
+            mDeferredTimer->start();
+            return;
+        }
+        // The remote snapshot could not be parsed; drop it and let the next
+        // poll fetch it again (mRevision was never advanced).
+        mDeferredRemoteState.clear();
+        mDeferredBaseState.clear();
+        mDeferredRevision = -1;
         return;
     }
 
-    const QByteArray state = mDeferredRemoteState;
-    const int revision = mDeferredRevision;
     mDeferredRemoteState.clear();
+    mDeferredBaseState.clear();
     mDeferredRevision = -1;
-    if (applyServerState(state))
+    mServerState = remote;
+    if (revision >= 0)
+        mRevision = revision;
+
+    QJsonObject remaining;
+    const QByteArray editorNow = mEditor->serializeDocument();
+    if (CollabState::diffSnapshots(mServerState, editorNow, &remaining) &&
+        CollabState::patchIsEmpty(remaining))
     {
-        if (revision >= 0)
-            mRevision = revision;
+        mPendingLocalChange = false;
     }
-    else if (!mDeferredRemoteState.isEmpty())
-        mDeferredTimer->start();
+    else
+    {
+        mPendingLocalChange = true;
+        if (mJoined)
+            mUploadTimer->start();
+    }
 }

@@ -67,7 +67,10 @@ private slots:
 
 private:
     QUrl endpoint(const QString &path) const;
-    bool applyServerState(const QByteArray &state);
+    bool applyEditorState(const QByteArray &state);
+    void deferRemoteState(const QByteArray &state, int revision,
+                          const QByteArray &baseState);
+    void uploadSnapshotFallback(const QByteArray &editorState);
     void fetchInfo();
     void tryApplyDeferredState();
     void failAuthentication(const QByteArray &body);
@@ -87,8 +90,9 @@ private:
     QString mPassword;
     QStringList mParticipants;
     QVector<CollaborationCursor> mCursors;
-    QByteArray mLastSent;
+    QByteArray mServerState;
     QByteArray mDeferredRemoteState;
+    QByteArray mDeferredBaseState;
     QByteArray mUploadEditorState;
     int mDeferredRevision;
     int mRevision;
@@ -97,6 +101,7 @@ private:
     bool mConnected;
     bool mPendingLocalChange;
     bool mCursorUnsupported;
+    bool mUploadSnapshotFallback;
     QByteArray mLastCursorBody;
     qint64 mLastCursorSentMs;
     EditorInterface *mEditor;
