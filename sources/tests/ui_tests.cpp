@@ -65,7 +65,7 @@ static QByteArray twoNodePairState()
     QJsonObject a;
     a["uid"] = "aaaaaaaa-1111-1111-1111-111111111111";
     a["kind"] = "node";
-    a["type_alias"] = "node/const/general";
+    a["type_alias"] = "node/const/perm/general";
     a["idtf"] = "A";
     a["x"] = 120;
     a["y"] = 160;
@@ -74,7 +74,7 @@ static QByteArray twoNodePairState()
     QJsonObject b;
     b["uid"] = "bbbbbbbb-1111-1111-1111-111111111111";
     b["kind"] = "node";
-    b["type_alias"] = "node/const/general";
+    b["type_alias"] = "node/const/perm/general";
     b["idtf"] = "B";
     b["x"] = 420;
     b["y"] = 160;
@@ -83,7 +83,7 @@ static QByteArray twoNodePairState()
     QJsonObject pair;
     pair["uid"] = "cccccccc-1111-1111-1111-111111111111";
     pair["kind"] = "pair";
-    pair["type_alias"] = "pair/const/pos/perm/orient/accessory";
+    pair["type_alias"] = "pair/const/pos/perm/orient/membership";
     pair["begin"] = a["uid"];
     pair["end"] = b["uid"];
     pair["begin_dot"] = 0;
@@ -117,7 +117,7 @@ static QByteArray oneNodeState()
     QJsonObject node;
     node["uid"] = "dddddddd-1111-1111-1111-111111111111";
     node["kind"] = "node";
-    node["type_alias"] = "node/const/general";
+    node["type_alias"] = "node/const/perm/general";
     node["idtf"] = "Drag me";
     node["x"] = 220;
     node["y"] = 220;
@@ -675,7 +675,7 @@ static QByteArray duplicateNodesState()
     QJsonObject a;
     a["uid"] = "11111111-aaaa-4111-8111-111111111111";
     a["kind"] = "node";
-    a["type_alias"] = "node/const/general";
+    a["type_alias"] = "node/const/perm/general";
     a["idtf"] = "same_name";
     a["x"] = 120;
     a["y"] = 90;
@@ -684,7 +684,7 @@ static QByteArray duplicateNodesState()
     QJsonObject b;
     b["uid"] = "22222222-bbbb-4222-8222-222222222222";
     b["kind"] = "node";
-    b["type_alias"] = "node/const/general";
+    b["type_alias"] = "node/const/perm/general";
     b["idtf"] = "same_name";
     b["x"] = 430;
     b["y"] = 140;
@@ -693,7 +693,7 @@ static QByteArray duplicateNodesState()
     QJsonObject c;
     c["uid"] = "33333333-cccc-4333-8333-333333333333";
     c["kind"] = "node";
-    c["type_alias"] = "node/const/general";
+    c["type_alias"] = "node/const/perm/general";
     c["idtf"] = "  padded name  ";
     c["x"] = 260;
     c["y"] = 280;
@@ -702,7 +702,7 @@ static QByteArray duplicateNodesState()
     QJsonObject pair;
     pair["uid"] = "44444444-dddd-4444-8444-444444444444";
     pair["kind"] = "pair";
-    pair["type_alias"] = "pair/const/pos/perm/orient/accessory";
+    pair["type_alias"] = "pair/const/pos/perm/orient/membership";
     pair["begin"] = a["uid"];
     pair["end"] = c["uid"];
     pair["begin_dot"] = 0;

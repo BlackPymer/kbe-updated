@@ -52,8 +52,8 @@ struct PairOp
     bool variable;
 };
 
-const char *const kDefaultPairType = "pair/const/pos/perm/orient/accessory";
-const char *const kDefaultNodeType = "node/const/general";
+const char *const kDefaultPairType = "pair/const/pos/perm/orient/membership";
+const char *const kDefaultNodeType = "node/const/perm/general";
 
 QString stripComments(const QString &text)
 {
@@ -268,25 +268,128 @@ QString nodeKeyForIdtf(const QString &idtf)
     return QStringLiteral("n:") + idtf;
 }
 
-QString keynodeType(const QString &idtf)
+QString canonicalNodeTypeAlias(const QString &constancy,
+                              const QString &permanency,
+                              const QString &structural)
+{
+    if (structural == QLatin1String("not_define"))
+        return QStringLiteral("node/-/-/not_define");
+    return QStringLiteral("node/%1/%2/%3").arg(constancy, permanency, structural);
+}
+
+QString structuralKindFromToken(const QString &token)
 {
     static const QHash<QString, QString> map = {
-        {"sc_node", "node/const/general"},
-        {"sc_node_class", "node/const/group"},
-        {"sc_node_material", "node/const/material"},
-        {"sc_node_struct", "node/const/struct"},
-        {"sc_node_tuple", "node/const/tuple"},
-        {"sc_node_role_relation", "node/const/role"},
-        {"sc_node_norole_relation", "node/const/relation"},
-        {"sc_node_non_role_relation", "node/const/relation"},
-        {"sc_node_abstract", "node/const/abstract"},
-        {"sc_node_structure", "node/const/struct"},
-        {"sc_node_superclass", "node/const/group"},
-        {"sc_node_not_relation", "node/const/group"},
-        {"sc_node_not_binary_tuple", "node/const/tuple"},
-        {"sc_link", "node/const/general"}
+        {"general", "general"},
+        {"class", "group"},
+        {"superclass", "super_group"},
+        {"role_relation", "role"},
+        {"norole_relation", "relation"},
+        {"non_role_relation", "relation"},
+        {"struct", "struct"},
+        {"structure", "struct"},
+        {"tuple", "tuple"},
+        {"terminal", "terminal"},
+        {"material", "terminal"},
+        {"abstract", "general"},
+        {"not_define", "not_define"},
+        {"not_relation", "relation"},
+        {"not_binary_tuple", "tuple"},
+        {"super_group", "super_group"},
+        {"group", "group"},
+        {"role", "role"},
+        {"relation", "relation"}
     };
-    return map.value(idtf);
+    return map.value(token);
+}
+
+QString tokenForStructuralKind(const QString &kind)
+{
+    static const QHash<QString, QString> map = {
+        {"general", "general"},
+        {"group", "class"},
+        {"super_group", "superclass"},
+        {"relation", "norole_relation"},
+        {"role", "role_relation"},
+        {"struct", "struct"},
+        {"tuple", "tuple"},
+        {"terminal", "terminal"},
+        {"not_define", "not_define"}
+    };
+    return map.value(kind);
+}
+
+QString keynodeType(const QString &idtf)
+{
+    static const QHash<QString, QString> base = {
+        {"sc_node", "node/const/perm/general"},
+        {"sc_node_class", "node/const/perm/group"},
+        {"sc_node_material", "node/const/perm/terminal"},
+        {"sc_node_terminal", "node/const/perm/terminal"},
+        {"sc_node_struct", "node/const/perm/struct"},
+        {"sc_node_structure", "node/const/perm/struct"},
+        {"sc_node_tuple", "node/const/perm/tuple"},
+        {"sc_node_role_relation", "node/const/perm/role"},
+        {"sc_node_norole_relation", "node/const/perm/relation"},
+        {"sc_node_non_role_relation", "node/const/perm/relation"},
+        {"sc_node_not_relation", "node/const/perm/relation"},
+        {"sc_node_not_binary_tuple", "node/const/perm/tuple"},
+        {"sc_node_superclass", "node/const/perm/super_group"},
+        {"sc_node_super_group", "node/const/perm/super_group"},
+        {"sc_node_abstract", "node/const/perm/general"},
+        {"sc_node_not_define", "node/-/-/not_define"},
+        {"sc_link", "node/const/perm/general"}
+    };
+    if (base.contains(idtf))
+        return base.value(idtf);
+
+    QString rest = idtf;
+    QString constancy = QStringLiteral("const");
+    QString permanency = QStringLiteral("perm");
+    bool matched = false;
+    if (rest.startsWith(QLatin1String("sc_node_meta_temp_")))
+    {
+        constancy = QStringLiteral("meta");
+        permanency = QStringLiteral("temp");
+        rest = rest.mid(int(QString("sc_node_meta_temp_").size()));
+        matched = true;
+    }
+    else if (rest.startsWith(QLatin1String("sc_node_var_temp_")))
+    {
+        constancy = QStringLiteral("var");
+        permanency = QStringLiteral("temp");
+        rest = rest.mid(int(QString("sc_node_var_temp_").size()));
+        matched = true;
+    }
+    else if (rest.startsWith(QLatin1String("sc_node_meta_")))
+    {
+        constancy = QStringLiteral("meta");
+        permanency = QStringLiteral("perm");
+        rest = rest.mid(int(QString("sc_node_meta_").size()));
+        matched = true;
+    }
+    else if (rest.startsWith(QLatin1String("sc_node_var_")))
+    {
+        constancy = QStringLiteral("var");
+        permanency = QStringLiteral("perm");
+        rest = rest.mid(int(QString("sc_node_var_").size()));
+        matched = true;
+    }
+    else if (rest.startsWith(QLatin1String("sc_node_temp_")))
+    {
+        constancy = QStringLiteral("const");
+        permanency = QStringLiteral("temp");
+        rest = rest.mid(int(QString("sc_node_temp_").size()));
+        matched = true;
+    }
+
+    if (!matched)
+        return QString();
+
+    const QString kind = structuralKindFromToken(rest);
+    if (kind.isEmpty())
+        return QString();
+    return canonicalNodeTypeAlias(constancy, permanency, kind);
 }
 
 QStringList nodeTypeParts(const QString &alias)
@@ -329,43 +432,51 @@ bool equivalentNodeType(const QString &left, const QString &right)
 
 QString typeToKeynode(const QString &alias)
 {
-    static const QHash<QString, QString> map = {
-        {"node/const/general", "sc_node"},
-        {"node/const/group", "sc_node_class"},
-        {"node/const/material", "sc_node_material"},
-        {"node/const/struct", "sc_node_struct"},
-        {"node/const/tuple", "sc_node_tuple"},
-        {"node/const/role", "sc_node_role_relation"},
-        {"node/const/relation", "sc_node_non_role_relation"},
-        {"node/const/abstract", "sc_node_abstract"}
-    };
-    const auto direct = map.constFind(alias);
-    if (direct != map.constEnd())
-        return direct.value();
-
-    // KBE GWF files commonly use four-part aliases such as
-    // node/const/perm/group.  They describe the same node kind as the shorter
-    // three-part aliases and must be representable with standard SCS type
-    // keynodes so the generated text stays valid OSTIS SCS.
     const QStringList parts = nodeTypeParts(alias);
-    if (parts.size() < 3 || parts.at(0) != QLatin1String("node") ||
-        parts.at(1) != QLatin1String("const"))
+    if (parts.size() < 3 || parts.at(0) != QLatin1String("node"))
         return QString();
-    const int index = nodeTypeKindIndex(parts);
-    if (index < 0)
+
+    QString constancy = parts.at(1);
+    QString permanency = QStringLiteral("perm");
+    QString structural = parts.at(2);
+    if (parts.size() >= 4 &&
+        (parts.at(2) == QLatin1String("perm") ||
+         parts.at(2) == QLatin1String("temp") ||
+         parts.at(2) == QLatin1String("any")))
+    {
+        permanency = parts.at(2);
+        structural = parts.at(3);
+    }
+    else if (parts.size() >= 3)
+    {
+        // Legacy three-part aliases such as node/const/group are treated as
+        // the equivalent canonical four-part alias.
+        permanency = QStringLiteral("perm");
+        structural = parts.at(2);
+    }
+
+    if (structural == QLatin1String("not_define"))
+        return QStringLiteral("sc_node_not_define");
+
+    const QString token = tokenForStructuralKind(structural);
+    if (token.isEmpty())
         return QString();
-    const QString kind = parts.at(index);
-    static const QHash<QString, QString> kindMap = {
-        {"general", "sc_node"},
-        {"group", "sc_node_class"},
-        {"material", "sc_node_material"},
-        {"struct", "sc_node_struct"},
-        {"tuple", "sc_node_tuple"},
-        {"role", "sc_node_role_relation"},
-        {"relation", "sc_node_non_role_relation"},
-        {"abstract", "sc_node_abstract"}
-    };
-    return kindMap.value(kind);
+
+    if (constancy == QLatin1String("const") && permanency == QLatin1String("perm"))
+        return structural == QLatin1String("general")
+                ? QStringLiteral("sc_node") : QStringLiteral("sc_node_%1").arg(token);
+
+    QString prefix;
+    if (constancy == QLatin1String("var"))
+        prefix = permanency == QLatin1String("temp")
+                ? QStringLiteral("sc_node_var_temp_") : QStringLiteral("sc_node_var_");
+    else if (constancy == QLatin1String("meta"))
+        prefix = permanency == QLatin1String("temp")
+                ? QStringLiteral("sc_node_meta_temp_") : QStringLiteral("sc_node_meta_");
+    else
+        prefix = permanency == QLatin1String("temp")
+                ? QStringLiteral("sc_node_temp_") : QStringLiteral("sc_node_");
+    return prefix + token;
 }
 
 QString pairTypeFromLevel1(const QString &predicate)
@@ -374,9 +485,9 @@ QString pairTypeFromLevel1(const QString &predicate)
     if (p == QLatin1String("sc_edge_main") || p == QLatin1String("sc_arc_main"))
         return QString::fromLatin1(kDefaultPairType);
     if (p == QLatin1String("sc_edge_dcommon") || p == QLatin1String("sc_arc_common"))
-        return QStringLiteral("pair/const/-/-/orient");
+        return QStringLiteral("pair/const/-/perm/orient");
     if (p == QLatin1String("sc_edge_ucommon") || p == QLatin1String("sc_edge"))
-        return QStringLiteral("pair/const/-/-/noorien");
+        return QStringLiteral("pair/const/-/perm/noorien");
     return QString::fromLatin1(kDefaultPairType);
 }
 
@@ -390,28 +501,28 @@ QString pairTypeForOp(const QString &op, bool variable)
 
     const QString prefix = variable ? QStringLiteral("pair/var/") : QStringLiteral("pair/const/");
     if (base == QLatin1String("<>") || base == QLatin1String("<=>"))
-        return prefix + QStringLiteral("-/-/noorien");
+        return prefix + QStringLiteral("-/perm/noorien");
     // `=>`/`<=` is a common arc, while `->`/`<-` is a membership arc.
     if (base == QLatin1String("=>") || base == QLatin1String("<="))
-        return prefix + QStringLiteral("-/-/orient");
+        return prefix + QStringLiteral("-/perm/orient");
     if (base == QLatin1String("->") || base == QLatin1String("<-"))
-        return prefix + QStringLiteral("pos/perm/orient/accessory");
+        return prefix + QStringLiteral("pos/perm/orient/membership");
     if (base == QLatin1String("-|>") || base == QLatin1String("<|-"))
-        return prefix + QStringLiteral("neg/perm/orient/accessory");
+        return prefix + QStringLiteral("neg/perm/orient/membership");
     if (base == QLatin1String("/>") || base == QLatin1String("</") ||
         base == QLatin1String("-/>") || base == QLatin1String("</-"))
-        return prefix + QStringLiteral("fuz/perm/orient/accessory");
+        return prefix + QStringLiteral("fuz/perm/orient/membership");
     if (base == QLatin1String("..>") || base == QLatin1String("<..") ||
         base == QLatin1String("~>") || base == QLatin1String("<~") ||
         base == QLatin1String("%>") || base == QLatin1String("<%"))
-        return prefix + QStringLiteral("pos/temp/orient/accessory");
+        return prefix + QStringLiteral("pos/temp/orient/membership");
     if (base == QLatin1String("..|>") || base == QLatin1String("<|..") ||
         base == QLatin1String("~|>") || base == QLatin1String("<|~") ||
         base == QLatin1String("%|>") || base == QLatin1String("<|%"))
-        return prefix + QStringLiteral("neg/temp/orient/accessory");
+        return prefix + QStringLiteral("neg/temp/orient/membership");
     if (base == QLatin1String("../>") || base == QLatin1String("</.."))
-        return prefix + QStringLiteral("fuz/temp/orient/accessory");
-    return prefix + QStringLiteral("pos/perm/orient/accessory");
+        return prefix + QStringLiteral("fuz/temp/orient/membership");
+    return prefix + QStringLiteral("pos/perm/orient/membership");
 }
 
 PairOp pairOpForType(const QString &typeAlias)
@@ -450,6 +561,12 @@ PairOp pairOpForType(const QString &typeAlias)
     if (variable)
         result.op.prepend(QLatin1Char('_'));
     return result;
+}
+
+bool pairTypeNeedsMeta(const QString &typeAlias)
+{
+    const PairOp op = pairOpForType(typeAlias);
+    return pairTypeForOp(op.op, op.variable) != typeAlias;
 }
 
 struct NodeMeta
@@ -545,6 +662,7 @@ struct LineArrows
 {
     QString code;
     QVector<ArrowGeometry> arrows;
+    QStringList typeAliases;
 };
 
 class Parser
@@ -766,6 +884,10 @@ private:
         if (rest.isEmpty())
             return;
         QVector<ArrowGeometry> arrows;
+        QString typeAlias;
+        QStringList typeAliases;
+        const QRegExp typeFieldRx(QStringLiteral("^type=(.*)$"));
+        const QRegExp typesFieldRx(QStringLiteral("^types=(.*)$"));
         if (!plural)
         {
             const QStringList fields = rest.split(QRegExp(QStringLiteral("\\s+")),
@@ -776,7 +898,9 @@ private:
             geometry.points = parsePointList(fields.first());
             for (int i = 1; i < fields.size(); ++i)
             {
-                if (fields.at(i).startsWith(QLatin1String("bdot=")))
+                if (typeFieldRx.exactMatch(fields.at(i)))
+                    typeAlias = decodeMetaValue(typeFieldRx.cap(1));
+                else if (fields.at(i).startsWith(QLatin1String("bdot=")))
                 {
                     bool ok = false;
                     const float value = fields.at(i).mid(5).toFloat(&ok);
@@ -790,7 +914,11 @@ private:
                 }
             }
             if (geometry.points.size() >= 2)
+            {
                 arrows.append(geometry);
+                if (!typeAlias.isEmpty())
+                    typeAliases.append(typeAlias);
+            }
         }
         else
         {
@@ -799,9 +927,18 @@ private:
             QStringList kept;
             const QStringList fields = rest.split(QRegExp(QStringLiteral("\\s+")),
                                                   QString::SkipEmptyParts);
+            QStringList pluralTypes;
             for (const QString &field : fields)
             {
-                if (field.startsWith(QLatin1String("bdots=")))
+                if (typeFieldRx.exactMatch(field))
+                    typeAlias = decodeMetaValue(typeFieldRx.cap(1));
+                else if (typesFieldRx.exactMatch(field))
+                {
+                    const QString value = decodeMetaValue(typesFieldRx.cap(1));
+                    pluralTypes = value.split(QLatin1Char(','),
+                                              QString::SkipEmptyParts);
+                }
+                else if (field.startsWith(QLatin1String("bdots=")))
                     bdots = field.mid(6).split(QLatin1Char(','), QString::SkipEmptyParts);
                 else if (field.startsWith(QLatin1String("edots=")))
                     edots = field.mid(6).split(QLatin1Char(','), QString::SkipEmptyParts);
@@ -829,7 +966,13 @@ private:
                     if (ok) { geometry.hasEndDot = true; geometry.endDot = value; }
                 }
                 if (geometry.points.size() >= 2)
+                {
                     arrows.append(geometry);
+                    if (i < pluralTypes.size())
+                        typeAliases.append(decodeMetaValue(pluralTypes.at(i)));
+                    else if (!typeAlias.isEmpty())
+                        typeAliases.append(typeAlias);
+                }
             }
         }
         if (!arrows.isEmpty())
@@ -837,6 +980,7 @@ private:
             LineArrows line;
             line.code = code;
             line.arrows = arrows;
+            line.typeAliases = typeAliases;
             mLineArrows.append(line);
         }
     }
@@ -990,6 +1134,7 @@ private:
         int pairCursor = 0;
         for (const LineArrows &line : mLineArrows)
         {
+            int arrowIndex = 0;
             for (const ArrowGeometry &geometry : line.arrows)
             {
                 if (pairCursor >= mDocument.pairs.size())
@@ -1010,6 +1155,13 @@ private:
                     spec.hasEndDot = true;
                     spec.endDot = geometry.endDot;
                 }
+                if (arrowIndex < line.typeAliases.size() &&
+                    !line.typeAliases.at(arrowIndex).isEmpty())
+                {
+                    spec.hasMeta = true;
+                    spec.metaTypeAlias = line.typeAliases.at(arrowIndex);
+                }
+                ++arrowIndex;
             }
         }
     }
@@ -1178,7 +1330,7 @@ private:
 
         if (idtf.startsWith(QLatin1Char('_')))
             typeAlias = typeAlias.isEmpty()
-                    ? QStringLiteral("node/var/general") : typeAlias;
+                    ? QStringLiteral("node/var/perm/general") : typeAlias;
         else
             idtf = normalizeIdtf(idtf);
 
@@ -1190,11 +1342,11 @@ private:
             const QChar last = idtf.at(idtf.size() - 1);
             QString suffixType;
             if (last == QLatin1Char('*'))
-                suffixType = QStringLiteral("node/const/relation");
+                suffixType = QStringLiteral("node/const/perm/relation");
             else if (last == QLatin1Char('\'') || last == QChar(0x2019))
-                suffixType = QStringLiteral("node/const/role");
+                suffixType = QStringLiteral("node/const/perm/role");
             else if (last == QLatin1Char('^'))
-                suffixType = QStringLiteral("node/const/group");
+                suffixType = QStringLiteral("node/const/perm/group");
 
             if (!suffixType.isEmpty())
             {
@@ -1945,14 +2097,19 @@ QString arrowGeometryComment(const QList<SCgPair*> &arrows)
         if (pairEndpointIsEdge(pair->endObject()))
             text += QStringLiteral(" edot=") +
                     formatCoordinateNumber(pair->endDot());
+        if (pairTypeNeedsMeta(pair->typeAlias()))
+            text += QStringLiteral(" type=") +
+                    encodeMetaValue(pair->typeAlias());
         return text;
     }
 
     QStringList geometries;
     QStringList bdots;
     QStringList edots;
+    QStringList types;
     bool anyBeginDot = false;
     bool anyEndDot = false;
+    bool anyType = false;
     for (SCgPair *pair : arrows)
     {
         geometries.append(arrowPointsText(pair));
@@ -1962,12 +2119,21 @@ QString arrowGeometryComment(const QList<SCgPair*> &arrows)
         anyEndDot = anyEndDot || endEdge;
         bdots.append(formatCoordinateNumber(pair->beginDot()));
         edots.append(formatCoordinateNumber(pair->endDot()));
+        if (pairTypeNeedsMeta(pair->typeAlias()))
+        {
+            types.append(encodeMetaValue(pair->typeAlias()));
+            anyType = true;
+        }
+        else
+            types.append(QString());
     }
     QString text = QStringLiteral("kbe-arrows ") + geometries.join(QStringLiteral(" | "));
     if (anyBeginDot)
         text += QStringLiteral(" bdots=") + bdots.join(QLatin1Char(','));
     if (anyEndDot)
         text += QStringLiteral(" edots=") + edots.join(QLatin1Char(','));
+    if (anyType)
+        text += QStringLiteral(" types=") + types.join(QLatin1Char(','));
     return text;
 }
 
@@ -2640,9 +2806,10 @@ bool Converter::apply(SCgScene *scene, const Document &document, QString *error,
                 QVector<QPointF>() << begin->scenePos() << end->scenePos());
             created = true;
         }
-        if (created ||
-            pairOpForType(pair->typeAlias()).op != pairOpForType(spec.typeAlias).op)
-            pair->setTypeAlias(spec.typeAlias);
+        const QString desiredPairType = spec.hasMeta && !spec.metaTypeAlias.isEmpty()
+                ? spec.metaTypeAlias : spec.typeAlias;
+        if (created || pair->typeAlias() != desiredPairType)
+            pair->setTypeAlias(desiredPairType);
         if (created)
         {
             const auto middleDot = [](SCgObject *object) -> float {

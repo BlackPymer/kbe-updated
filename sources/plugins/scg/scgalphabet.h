@@ -34,9 +34,9 @@ public:
     typedef enum
     {
         Const   = 0,
-        Var,
-        Meta,
-        ConstUnknown
+        Var     = 1,
+        Meta    = 2,
+        ConstUnknown = 3
     } SCgConstType;
 
     /* Structural types fo nodes */
@@ -44,15 +44,13 @@ public:
     {
         StructType_NotDefine = 0,
         StructType_General,
-        StructType_Abstract,
-        StructType_Material,
+        StructType_Terminal,
         StructType_Struct,
         StructType_Tuple,
         StructType_Role,
         StructType_Relation,
         StructType_Group,
         StructType_SuperGroup,
-        StructType_Terminal,
         StructUnknown
     } SCgNodeStructType;
 
@@ -83,10 +81,13 @@ public:
     static SCgAlphabet& getInstance();
 
     void initialize();
+
     void paintNode(QPainter *painter, const QColor &color, const QRectF &boundRect,
-                   const SCgConstType &type, const SCgNodeStructType &type_struct,
+                   const SCgConstType &type, const SCgPermType &type_perm,
+                   const SCgNodeStructType &type_struct,
                    bool useThemeFill = true, bool temporary = false);
-    void paintStruct(QPainter *painter, const QColor &color, const QRectF &boundRect, const SCgNodeStructType &type);
+    void paintStruct(QPainter *painter, const QColor &color, const QRectF &boundRect,
+                     const SCgNodeStructType &type);
 
     //! Method for pair painting
     static void paintPair(QPainter *painter, SCgPair *pair);
@@ -95,10 +96,16 @@ public:
     //! Method for contour painting
     static void paintContour(QPainter *painter, SCgContour *contour);
 
-    void getNodeTypes(const SCgConstType type, SCgObjectTypesMap &res);
-    void getPairTypes(const SCgConstType type, SCgObjectTypesMap &res);
+    void getNodeTypes(const SCgConstType type_const, SCgObjectTypesMap &res);
+    void getNodeTypes(const SCgConstType type_const, const SCgPermType type_perm,
+                      SCgObjectTypesMap &res);
+    void getPairTypes(const SCgConstType type_const, SCgObjectTypesMap &res);
+    void getContourTypes(const SCgConstType type_const, SCgObjectTypesMap &res);
 
-    void getObjectTypes(const QString &object_name, const SCgConstType const_type, SCgObjectTypesMap &res);
+    void getObjectTypes(const QString &object_name, const SCgConstType const_type,
+                        SCgObjectTypesMap &res);
+    void getObjectTypes(const QString &object_name, const SCgConstType const_type,
+                        const SCgPermType type_perm, SCgObjectTypesMap &res);
 
     /*! Converts constant type string alias into code
       * @param alias String representation of const type alias
@@ -133,12 +140,14 @@ public:
     QString aliasFromPositiveCode(SCgPosType code) const;
 
     /*! Converts permanency type code into string alias
-     * @param code Permanency type code to convert
+     * @param code Permanency code to convert
      */
     QString aliasFromPermanencyCode(SCgPermType code) const;
 
 protected:
-    QIcon createNodeIcon(const QSize &size, const SCgConstType &type_const, const SCgNodeStructType &type_struct);
+    QIcon createNodeIcon(const QSize &size, const SCgConstType &type_const,
+                         const SCgPermType &type_perm,
+                         const SCgNodeStructType &type_struct);
     QIcon createPairIcon(const QSize &size, QString type);
 
 private:
@@ -180,20 +189,29 @@ private:
     typedef QMap<SCgPermType, QString> SCgPermanencyType2AliasMap;
     SCgPermanencyType2AliasMap mPermanencyAliases;
 
-    //! Pattern that used to draw permanent, variable, accessory pairs
-    static QVector<qreal> msPermVarAccesDashPattern;
-    //! Pattern that used to draw permanent, variable, not accessory pairs
-    static QVector<qreal> msPermVarNoAccesDashPattern;
-    //! Pattern that used to draw temporary, constant, accessory pairs
-    static QVector<qreal> msTempConstAccesDashPattern;
-    //! Pattern that used to draw temporary, variable, accessory pairs
-    static QVector<qreal> msTempVarAccesDashPattern;
-    //! Pattern that used to draw common accessory marks
-    static QVector<qreal> msCommonAccessoryDashPattern;
+    //! Pattern used to draw permanent variable membership pairs
+    static QVector<qreal> msPermVarMembershipDashPattern;
+    //! Pattern used to draw permanent variable common pairs
+    static QVector<qreal> msPermVarCommonDashPattern;
+    //! Pattern used to draw temporary constant membership pairs
+    static QVector<qreal> msTempConstMembershipDashPattern;
+    //! Pattern used to draw temporary variable membership pairs
+    static QVector<qreal> msTempVarMembershipDashPattern;
+    //! Pattern used to draw temporary variable common pairs
+    static QVector<qreal> msTempVarCommonDashPattern;
+    //! Pattern used to draw dotted (temporary constant) common pairs
+    static QVector<qreal> msDottedDashPattern;
+    //! Pattern used to draw meta pairs
+    static QVector<qreal> msMetaMembershipDashPattern;
+    //! Dash pattern for temporary rect contours
+    static QVector<qreal> msTempRectContour;
+    //! Dash pattern for temporary rhombus contours
+    static QVector<qreal> msTempRhombusContour;
+    //! Pattern used to draw common membership marks
+    static QVector<qreal> msCommonMembershipDashPattern;
 
 signals:
 
 public slots:
 
 };
-

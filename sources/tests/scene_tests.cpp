@@ -9,6 +9,7 @@
 #include "scgpair.h"
 #include "scgbus.h"
 #include "scgcontour.h"
+#include "scgalphabet.h"
 #include "gwf/gwffilewriter.h"
 #include "gwf/gwffileloader.h"
 #include "gwf/gwfobjectinforeader.h"
@@ -50,11 +51,11 @@ static void testBusExtensionKeepsArrowAnchor()
     SCgScene scene(&undo);
 
     SCgNode *owner = scene.createSCgNode(QPointF(0, 0));
-    owner->setTypeAlias("node/const/general");
+    owner->setTypeAlias("node/const/perm/general");
     owner->setIdtfValue("owner");
 
     SCgNode *target = scene.createSCgNode(QPointF(160, 40));
-    target->setTypeAlias("node/const/general");
+    target->setTypeAlias("node/const/perm/general");
     target->setIdtfValue("target");
 
     // Deliberately a two-point bus: this is the single-segment case where a
@@ -320,12 +321,12 @@ static void testIdentifiersCompatibleWithKbe04()
 
     SCgNode *left = scene.createSCgNode(QPointF(0, 0));
     left->setIdtfValue("left");
-    left->setTypeAlias("node/const/general");
+    left->setTypeAlias("node/const/perm/general");
     left->setIdtfPos(SCgNode::Left);
 
     SCgNode *right = scene.createSCgNode(QPointF(100, 0));
     right->setIdtfValue("right");
-    right->setTypeAlias("node/const/general");
+    right->setTypeAlias("node/const/perm/general");
     right->setIdtfPos(SCgNode::Right);
 
     CHECK(int(SCgNode::Left) == 4 && int(SCgNode::Right) == 5,
@@ -349,6 +350,71 @@ static SCgNode *findNodeByIdtf(SCgScene &scene, const QString &idtf)
     return 0;
 }
 
+static void testFullTypeAlphabet()
+{
+    SCgAlphabet &alphabet = SCgAlphabet::getInstance();
+
+    SCgAlphabet::SCgObjectTypesMap nodeTypes;
+    for (const SCgAlphabet::SCgConstType constType : {
+             SCgAlphabet::Const, SCgAlphabet::Var, SCgAlphabet::Meta })
+    {
+        for (const SCgAlphabet::SCgPermType permType : {
+                 SCgAlphabet::Permanent, SCgAlphabet::Temporary })
+            alphabet.getNodeTypes(constType, permType, nodeTypes);
+    }
+    CHECK(nodeTypes.size() == 48,
+          "full node alphabet must expose 48 selectable types");
+
+    SCgAlphabet::SCgObjectTypesMap pairTypes;
+    for (const SCgAlphabet::SCgConstType constType : {
+             SCgAlphabet::Const, SCgAlphabet::Var, SCgAlphabet::Meta })
+        alphabet.getPairTypes(constType, pairTypes);
+    CHECK(pairTypes.size() == 30,
+          "full pair alphabet must expose 30 selectable types");
+
+    SCgAlphabet::SCgObjectTypesMap unknownTypes;
+    alphabet.getNodeTypes(SCgAlphabet::ConstUnknown, unknownTypes);
+    CHECK(unknownTypes.contains("node/-/-/not_define"),
+          "constancy-unknown node must be selectable");
+
+    alphabet.getPairTypes(SCgAlphabet::ConstUnknown, unknownTypes);
+    CHECK(unknownTypes.contains("pair/-/-/-/orient") &&
+          unknownTypes.contains("pair/-/-/-/noorient"),
+          "constancy-unknown pairs must be selectable");
+
+    SCgAlphabet::SCgObjectTypesMap contourTypes;
+    alphabet.getContourTypes(SCgAlphabet::Const, contourTypes);
+    alphabet.getContourTypes(SCgAlphabet::Var, contourTypes);
+    CHECK(contourTypes.size() == 4,
+          "full contour alphabet must expose 4 selectable types");
+
+    // Every selectable node type must round-trip through its SCS type
+    // keynode, including meta/temporary and variable variants.
+    for (auto it = nodeTypes.constBegin(); it != nodeTypes.constEnd(); ++it)
+    {
+        const QString alias = it.key();
+        const QString keynode = Scs::Converter::typeAliasToKeynode(alias);
+        CHECK(!keynode.isEmpty(),
+              qPrintable(QString("node type %1 must have an SCS keynode").arg(alias)));
+        if (keynode.isEmpty())
+            continue;
+        CHECK(Scs::Converter::keynodeToTypeAlias(keynode) == alias,
+              qPrintable(QString("node type %1 must round-trip via %2")
+                                 .arg(alias, keynode)));
+    }
+
+    for (auto it = pairTypes.constBegin(); it != pairTypes.constEnd(); ++it)
+    {
+        const QString alias = it.key();
+        const QString keynode = Scs::Converter::typeAliasToKeynode(alias);
+        Q_UNUSED(keynode);
+        CHECK(Scs::Converter::typeAliasToKeynode(alias).isEmpty() ||
+              Scs::Converter::keynodeToTypeAlias(
+                  Scs::Converter::typeAliasToKeynode(alias)) == alias,
+              qPrintable(QString("pair type %1 must round-trip").arg(alias)));
+    }
+}
+
 static void testScsRoundTrip()
 {
     QUndoStack undo;
@@ -356,25 +422,25 @@ static void testScsRoundTrip()
 
     SCgNode *a = scene.createSCgNode(QPointF(240, 160));
     a->setIdtfValue("alpha");
-    a->setTypeAlias("node/const/group");
+    a->setTypeAlias("node/const/perm/group");
 
     SCgNode *b = scene.createSCgNode(QPointF(500, 160));
     b->setIdtfValue("beta");
-    b->setTypeAlias("node/const/material");
+    b->setTypeAlias("node/const/perm/terminal");
 
     SCgNode *c = scene.createSCgNode(QPointF(500, 360));
     c->setIdtfValue("gamma");
 
     SCgPair *ab = scene.createSCgPair(a, b, QVector<QPointF>());
-    ab->setTypeAlias("pair/const/pos/perm/orient/accessory");
+    ab->setTypeAlias("pair/const/pos/perm/orient/membership");
     SCgPair *bc = scene.createSCgPair(b, c, QVector<QPointF>());
-    bc->setTypeAlias("pair/const/neg/perm/orient/accessory");
+    bc->setTypeAlias("pair/const/neg/perm/orient/membership");
 
     const QString text = Scs::Converter::generate(&scene);
     CHECK(text.contains("alpha <- sc_node_class;;"),
           "SCS must encode class node types as type keynodes");
-    CHECK(text.contains("beta <- sc_node_material;;"),
-          "SCS must encode material node types");
+    CHECK(text.contains("beta <- sc_node_terminal;;"),
+          "SCS must encode terminal node types");
     CHECK(text.contains("alpha -> beta;;"), "SCS must encode positive arcs");
     CHECK(text.contains("beta -|> gamma;;"), "SCS must encode negative arcs");
 
@@ -393,10 +459,10 @@ static void testScsRoundTrip()
     CHECK(a2 && b2 && c2, "all SCS nodes must be restored");
     if (a2 && b2 && c2)
     {
-        CHECK(a2->typeAlias() == "node/const/group",
+        CHECK(a2->typeAlias() == "node/const/perm/group",
               "SCS must restore class node types");
-        CHECK(b2->typeAlias() == "node/const/material",
-              "SCS must restore material node types");
+        CHECK(b2->typeAlias() == "node/const/perm/terminal",
+              "SCS must restore terminal node types");
     }
 
     int pairs = 0;
@@ -434,10 +500,10 @@ static void testScsBlankLinesKeepLayout()
 
     SCgNode *a = scene.createSCgNode(QPointF(120, 90));
     a->setIdtfValue("blank_a");
-    a->setTypeAlias("node/const/group");
+    a->setTypeAlias("node/const/perm/group");
     SCgNode *b = scene.createSCgNode(QPointF(430, 180));
     b->setIdtfValue("blank_b");
-    b->setTypeAlias("node/const/abstract");
+    b->setTypeAlias("node/const/perm/general");
     SCgNode *c = scene.createSCgNode(QPointF(260, 360));
     c->setIdtfValue("blank_c");
     scene.createSCgPair(a, b, QVector<QPointF>());
@@ -890,23 +956,23 @@ static void testScsEdgeKindsAndSuffixes()
         return QString();
     };
 
-    CHECK(pairType("a") == "pair/const/-/-/orient",
+    CHECK(pairType("a") == "pair/const/-/perm/orient",
           "=> must be a common oriented arc");
-    CHECK(pairType("c") == "pair/const/pos/perm/orient/accessory",
+    CHECK(pairType("c") == "pair/const/pos/perm/orient/membership",
           "-> must be a membership arc");
-    CHECK(pairType("e") == "pair/const/-/-/noorien",
+    CHECK(pairType("e") == "pair/const/-/perm/noorien",
           "<=> must be an undirected common edge");
-    CHECK(pairType("relation*") == "pair/const/pos/perm/orient/accessory",
+    CHECK(pairType("relation*") == "pair/const/pos/perm/orient/membership",
           "suffix inference must not change the arrow kind");
 
     SCgNode *relation = findNodeByIdtf(scene, "relation*");
     SCgNode *role = findNodeByIdtf(scene, "role'");
     SCgNode *parameter = findNodeByIdtf(scene, "parameter^");
-    CHECK(relation && relation->typeAlias() == "node/const/relation",
+    CHECK(relation && relation->typeAlias() == "node/const/perm/relation",
           "* suffix must create a non-role relation node");
-    CHECK(role && role->typeAlias() == "node/const/role",
+    CHECK(role && role->typeAlias() == "node/const/perm/role",
           "' suffix must create a role relation node");
-    CHECK(parameter && parameter->typeAlias() == "node/const/group",
+    CHECK(parameter && parameter->typeAlias() == "node/const/perm/group",
           "^ suffix must create a parameter/class node");
 
     const QString regenerated = Scs::Converter::generate(&scene);
@@ -1080,7 +1146,7 @@ static void testScsLevel4AndContent()
     SCgNode *banana = findNodeByIdtf(scene, "banana");
     CHECK(fruit && apple && banana, "level-4 continuation must create all nodes");
     if (apple)
-        CHECK(apple->typeAlias() == "node/const/material",
+        CHECK(apple->typeAlias() == "node/const/perm/terminal",
               "SCS type keynode must change the node type");
 
     bool linkFound = false;
@@ -1417,6 +1483,7 @@ int main(int argc, char *argv[])
     testSerializationRoundTrip();
     testSerializationPreservesContourContents();
     testIdentifiersCompatibleWithKbe04();
+    testFullTypeAlphabet();
     testScsRoundTrip();
     testScsPreservesExistingLayout();
     testScsBlankLinesKeepLayout();

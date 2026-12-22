@@ -79,6 +79,11 @@ struct PairSpec
     bool hasEndDot = false;
     float beginDot = 0.0f;
     float endDot = 0.0f;
+
+    //! Exact type from a `// kbe-pair type=...` comment.  Used when the SCS
+    //! operator alone cannot express the full type (meta/temp/unknown).
+    bool hasMeta = false;
+    QString metaTypeAlias;
 };
 
 /*! A contour represented as a structure node with membership edges. */

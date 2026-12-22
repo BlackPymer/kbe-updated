@@ -80,10 +80,10 @@ no external server, no account, no database. The host is authoritative.
   "format": "kbe-state",
   "version": 2,
   "objects": [
-    {"uid":"…","kind":"node","type_alias":"node/const/general",
+    {"uid":"…","kind":"node","type_alias":"node/const/perm/general",
      "idtf":"Sun","x":120,"y":80,"parent":"…","idtf_pos":0,
      "content":{"type":0,"mime":"","file":"","visible":false}},
-    {"uid":"…","kind":"pair","type_alias":"pair/const/pos/perm/orient/accessory",
+    {"uid":"…","kind":"pair","type_alias":"pair/const/pos/perm/orient/membership",
      "begin":"…","end":"…","begin_dot":0.0,"end_dot":0.0,
      "points":[[120,80],[420,80]]},
     {"uid":"…","kind":"bus","owner":"…","points":[[120,100],[120,240]]},

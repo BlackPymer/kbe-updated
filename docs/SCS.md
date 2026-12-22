@@ -58,12 +58,75 @@ The converter understands the practical part of SCS used by graph editors:
 - level 3 attributes: `a -> c: b;;` and `::`;
 - level 4 continuation: `a -> b; <- c; -> d;;`;
 - aliases `@name = (...)`, `[text]` link content and `"file://..."`;
-- type keynodes (`sc_node_class`, `sc_node_material`, `sc_node_struct`,
-  `sc_node_tuple`, `sc_node_abstract`, `sc_node_role_relation`,
-  `sc_node_non_role_relation`, ...).
+- type keynodes for the full KBE alphabet: `sc_node`, `sc_node_class`,
+  `sc_node_superclass`, `sc_node_role_relation`, `sc_node_norole_relation`,
+  `sc_node_struct`, `sc_node_tuple`, `sc_node_terminal`, plus the KBE
+  extensions `sc_node_temp_*`, `sc_node_var_*`, `sc_node_var_temp_*`,
+  `sc_node_meta_*`, `sc_node_meta_temp_*` and `sc_node_not_define`.
+  Legacy spellings such as `sc_node_material` / `sc_node_abstract` are still
+  accepted and normalised to the canonical KBE aliases.
 
 An arrow whose endpoint is another arrow is attached to the middle of that
 arrow, as in the OSTIS SCg notation, rather than to its first or last point.
+
+## Full SCg type alphabet
+
+KBE 0.7 restores the complete OSTIS SCg type set.  Node types are
+`node/{const,var,meta}/{perm,temp}/{general,group,relation,role,struct,super_group,terminal,tuple}`
+plus `node/-/-/not_define`; pair types are the common/no-orientation pairs
+`pair/{const,var,meta}/-/perm|temp/{orient,noorien}`, the membership pairs
+`pair/{const,var,meta}/{pos,neg,fuz}/perm|temp/orient/membership` and the
+constancy-unknown core pairs `pair/-/-/-/{orient,noorient}`.  Contours use
+`contour/{const,var}/{perm,temp}`.
+
+Node types are written with these SCS keynodes:
+
+| SCg alias | SCS keynode |
+| --- | --- |
+| `node/const/perm/general` | `sc_node` |
+| `node/const/perm/group` | `sc_node_class` |
+| `node/const/perm/super_group` | `sc_node_superclass` |
+| `node/const/perm/role` | `sc_node_role_relation` |
+| `node/const/perm/relation` | `sc_node_norole_relation` |
+| `node/const/perm/struct` | `sc_node_struct` |
+| `node/const/perm/tuple` | `sc_node_tuple` |
+| `node/const/perm/terminal` | `sc_node_terminal` |
+| `node/const/temp/<kind>` | `sc_node_temp_<keynode>` |
+| `node/var/perm/<kind>` | `sc_node_var_<keynode>` |
+| `node/var/temp/<kind>` | `sc_node_var_temp_<keynode>` |
+| `node/meta/perm/<kind>` | `sc_node_meta_<keynode>` |
+| `node/meta/temp/<kind>` | `sc_node_meta_temp_<keynode>` |
+| `node/-/-/not_define` | `sc_node_not_define` |
+
+`<keynode>` is the const/perm keynode from the table above (`class`,
+`superclass`, `role_relation`, `norole_relation`, `struct`, `tuple`,
+`terminal`).  Legacy three-part aliases (`node/const/group`,
+`node/const/material`, ...) and legacy keynodes (`sc_node_material`,
+`sc_node_abstract`) are still read and normalised to the canonical alias.
+
+Pairs use the OSTIS connectors:
+
+| SCg alias | SCS connector |
+| --- | --- |
+| `pair/{constancy}/-/perm/orient` | `=>` / `<=` |
+| `pair/{constancy}/-/perm/noorien` | `<=>` |
+| `pair/{constancy}/pos/perm/orient/membership` | `->` / `<-` |
+| `pair/{constancy}/neg/perm/orient/membership` | `-|>` / `<|-` |
+| `pair/{constancy}/fuz/perm/orient/membership` | `/>` / `</` |
+| `pair/{constancy}/pos/temp/orient/membership` | `..>` / `<..` |
+| `pair/{constancy}/neg/temp/orient/membership` | `..|>` / `<|..` |
+| `pair/{constancy}/fuz/temp/orient/membership` | `../>` / `</..` |
+
+Variable pairs use the `_` prefix/suffix on the connector (`_->`, `_=>`,
+`<-_`).  Types that have no dedicated connector (meta constancy, temporary
+common arcs and the constancy-unknown core pairs) keep the closest OSTIS
+connector and store the exact type in `kbe-pair type=...` inside the same
+inline comment:
+
+```text
+a => b;; // kbe-coords 100,100;400,100 kbe-arrow 100,100;400,100 type=pair/meta/-/perm/orient
+```
+
 
 ## Stable nodes and duplicate identifiers
 

@@ -47,7 +47,7 @@ static QByteArray stateWithIdtf(const QString &idtf)
     QJsonObject node;
     node["uid"] = "22222222-2222-2222-2222-222222222222";
     node["kind"] = "node";
-    node["type_alias"] = "node/const/general";
+    node["type_alias"] = "node/const/perm/general";
     node["idtf"] = idtf;
     node["x"] = 20;
     node["y"] = 20;

@@ -338,7 +338,7 @@ SCgNode* SCgScene::createSCgNode(const QPointF &pos)
     SCgNode *node = new SCgNode;
 
     node->setPos(pos);
-    node->setTypeAlias("node/const/general");
+    node->setTypeAlias("node/const/perm/general");
 
     addItem(node);
     return node;
@@ -351,7 +351,7 @@ SCgPair* SCgScene::createSCgPair(SCgObject *begObj, SCgObject *endObj, const QVe
                "Begin or end object is null");
     SCgPair *pair = new SCgPair;
 
-    pair->setTypeAlias("pair/const/pos/perm/orient/accessory");
+    pair->setTypeAlias("pair/const/pos/perm/orient/membership");
 
     pair->setBeginObject(begObj);
     pair->setEndObject(endObj);
@@ -388,6 +388,7 @@ SCgContour* SCgScene::createSCgContour(const QVector<QPointF> &points)
 
     contour->setPos(center);
     contour->setPoints(v);
+    contour->setTypeAlias("contour/const/perm");
 
     addItem(contour);
 
@@ -1316,7 +1317,7 @@ bool SCgScene::applyState(const QByteArray &state, QString *error)
             SCgNode *node = createSCgNode(QPointF(json.value("x").toDouble(),
                                                  json.value("y").toDouble()));
             node->setUid(QUuid(uid));
-            node->setTypeAlias(json.value("type_alias").toString("node/const/general"));
+            node->setTypeAlias(json.value("type_alias").toString("node/const/perm/general"));
             node->setIdtfValue(json.value("idtf").toString());
             node->setIdtfPos(SCgNode::IdentifierPosition(json.value("idtf_pos").toInt()));
 
@@ -1349,7 +1350,7 @@ bool SCgScene::applyState(const QByteArray &state, QString *error)
 
             SCgContour *contour = createSCgContour(points);
             contour->setUid(QUuid(uid));
-            contour->setTypeAlias(json.value("type_alias").toString("contour"));
+            contour->setTypeAlias(json.value("type_alias").toString("contour/const/perm"));
             contour->setIdtfValue(json.value("idtf").toString());
             contour->setColorBack(QColor(json.value("color_back").toString("#fafafa")));
 
@@ -1424,7 +1425,7 @@ bool SCgScene::applyState(const QByteArray &state, QString *error)
             const QVector<QPointF> points = pointsFromJson(json.value("points"));
             SCgPair *pair = createSCgPair(begin, end, points);
             pair->setUid(QUuid(uid));
-            pair->setTypeAlias(json.value("type_alias").toString("pair/const/pos/perm/orient/accessory"));
+            pair->setTypeAlias(json.value("type_alias").toString("pair/const/pos/perm/orient/membership"));
             pair->setIdtfValue(json.value("idtf").toString());
             pair->setBeginDot(float(json.value("begin_dot").toDouble()));
             pair->setEndDot(float(json.value("end_dot").toDouble()));

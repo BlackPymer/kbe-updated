@@ -1,5 +1,26 @@
 # Changelog — KBE Studio fork
 
+## 0.7.3 — full SCg type alphabet
+
+### Added
+
+* Restored the complete original KBE type alphabet for vertices, arrows and
+  contours: 49 node types (`const`/`var`/`meta` × `perm`/`temp` ×
+  `general`/`group`/`relation`/`role`/`struct`/`super_group`/`terminal`/`tuple`
+  plus `not_define`), 32 arrow types (common oriented/undirected, membership
+  positive/negative/fuzzy, temporary variants and constancy-unknown core
+  pairs) and 4 contour types.
+* The type picker now shows the original grouped layout with hotkeys
+  (`C`, `V`, `M`, `Q`, `W`, `N`, `X`), original icons and the original visual
+  style for temporary/meta nodes and arrows.
+* GWF files keep the exact type alias, and legacy 0.3/0.4 spellings
+  (`node/const/material`, `arc/const/pos`, `pair/const/synonym`, ...) are
+  normalised to the canonical 0.7 aliases on load.
+* SCS round trip now understands the full alphabet with OSTIS type keynodes
+  (`sc_node_class`, `sc_node_superclass`, `sc_node_terminal`, ...) and KBE
+  extensions for variable/temporary/meta nodes, while legacy keynodes remain
+  accepted.
+
 ## 0.7.2 — field-level collaborative merge and reliable live updates
 
 ### Fixed

@@ -66,7 +66,7 @@ static QByteArray makeState(const QString &idtf)
     QJsonObject object;
     object["uid"] = "11111111-1111-1111-1111-111111111111";
     object["kind"] = "node";
-    object["type_alias"] = "node/const/general";
+    object["type_alias"] = "node/const/perm/general";
     object["idtf"] = idtf;
     object["x"] = 10;
     object["y"] = 20;
@@ -83,7 +83,7 @@ static QByteArray twoNodeState(const QString &aIdtf, const QString &bIdtf)
     QJsonObject a;
     a["uid"] = "aaaaaaaa-1111-1111-1111-111111111111";
     a["kind"] = "node";
-    a["type_alias"] = "node/const/general";
+    a["type_alias"] = "node/const/perm/general";
     a["idtf"] = aIdtf;
     a["x"] = 1;
     a["y"] = 1;
@@ -91,7 +91,7 @@ static QByteArray twoNodeState(const QString &aIdtf, const QString &bIdtf)
     QJsonObject b;
     b["uid"] = "bbbbbbbb-1111-1111-1111-111111111111";
     b["kind"] = "node";
-    b["type_alias"] = "node/const/general";
+    b["type_alias"] = "node/const/perm/general";
     b["idtf"] = bIdtf;
     b["x"] = 2;
     b["y"] = 2;
@@ -109,7 +109,7 @@ static QJsonObject nodeObject(const QString &uid, const QString &idtf,
     QJsonObject node;
     node["uid"] = uid;
     node["kind"] = "node";
-    node["type_alias"] = "node/const/general";
+    node["type_alias"] = "node/const/perm/general";
     node["idtf"] = idtf;
     node["x"] = x;
     node["y"] = y;

@@ -67,6 +67,9 @@ protected:
 public:
     int type() const { return Type; }
 
+    void setTypeAlias(const QString &typeAlias);
+    SCgAlphabet::SCgPermType permType() const { return mPermType; }
+
     /*! @see SCgObject::objectDelete
       */
     void objectDelete(SCgObject *object);
@@ -98,4 +101,7 @@ protected:
 
     //! Background color
     QColor mColorBack;
+
+    //! Permanency type derived from the contour alias
+    SCgAlphabet::SCgPermType mPermType;
 };

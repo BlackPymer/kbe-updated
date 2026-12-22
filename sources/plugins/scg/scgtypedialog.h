@@ -20,8 +20,8 @@ class SCgTypeSelectionDialog : public QDialog
 public:
     /*!
      * \param objectType @see SCgObject::type()
-     * \warning Object type should be valid (SCgNode::Type or SCgPair::Type),
-     * otherwise no available types will be displayed.
+     * \warning Object type should be valid (SCgNode::Type, SCgPair::Type or
+     *          SCgContour::Type), otherwise no available types will be displayed.
     */
     SCgTypeSelectionDialog(int objectType, QWidget* parent = 0);
 
@@ -42,7 +42,11 @@ private:
     //! mChosenType will contain chosen type.
     QString mChosenType;
 
-    QGroupBox* mConstGroup;
-    QGroupBox* mVarGroup;
+    QGroupBox* mConstPermGroup;
+    QGroupBox* mVarPermGroup;
+    QGroupBox* mMetaPermGroup;
+    QGroupBox* mConstTempGroup;
+    QGroupBox* mVarTempGroup;
+    QGroupBox* mMetaTempGroup;
     QGroupBox* mUnknownGroup;
 };

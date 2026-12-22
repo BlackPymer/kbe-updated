@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 # Convenience wrapper: the real project lives in sources/.
-project(KBEStudio VERSION 0.7.2 LANGUAGES C CXX)
+project(KBEStudio VERSION 0.7.3 LANGUAGES C CXX)
 
 enable_testing()
 add_subdirectory(sources)

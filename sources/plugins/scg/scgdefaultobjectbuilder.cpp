@@ -120,7 +120,7 @@ void DefaultSCgObjectBuilder::buildObjects(const AbstractSCgObjectBuilder::TypeT
             SCgNode *node = new SCgNode;
 
             node->setPos(busInfo->points().first());
-            node->setTypeAlias("node/const/general_node");
+            node->setTypeAlias("node/const/perm/general");
             objectOwner = node;
             mScene->addItem(node);
         }else

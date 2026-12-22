@@ -262,8 +262,9 @@ void SCgNode::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, Q
 
         // The classic SCg look: no shadow/glow, clean outlines.  This also
         // avoids any half-painted trails while dragging vertices.
-        SCgAlphabet::getInstance().paintNode(painter, mColor, boundRect, mConstType, mStructType,
-                                                  true, mPermType == SCgAlphabet::Temporary);
+        SCgAlphabet::getInstance().paintNode(painter, mColor, boundRect, mConstType,
+                                             mPermType, mStructType, true,
+                                             mPermType == SCgAlphabet::Temporary);
         painter->restore();
 
         if (isContentData())

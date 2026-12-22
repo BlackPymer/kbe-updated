@@ -20,7 +20,8 @@ qreal SCgContour::CornerRadius = 20.f;
 qreal SCgContour::BorderDistance = 20.f;
 
 SCgContour::SCgContour() :
-        mColorBack(QColor(250, 250, 250, 164))
+        mColorBack(QColor(250, 250, 250, 164)),
+        mPermType(SCgAlphabet::Permanent)
 {
     setFlag(QGraphicsItem::ItemIsMovable, true);
     //setFlag(QGraphicsItem::ItemClipsChildrenToShape, true);
@@ -73,6 +74,18 @@ void SCgContour::paint(QPainter *painter, const QStyleOptionGraphicsItem *option
 void SCgContour::setColorBack(const QColor &color)
 {
     mColorBack = color;
+}
+
+void SCgContour::setTypeAlias(const QString &typeAlias)
+{
+    SCgObject::setTypeAlias(typeAlias);
+
+    const QStringList parts = typeAlias.split('/');
+    mPermType = parts.size() > 2
+            ? SCgAlphabet::getInstance().aliasToPermanencyCode(parts.at(2))
+            : SCgAlphabet::PermUnknown;
+    if (mPermType == SCgAlphabet::PermUnknown)
+        mPermType = SCgAlphabet::Permanent;
 }
 
 QColor SCgContour::colorBack() const

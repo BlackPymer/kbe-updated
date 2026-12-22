@@ -412,6 +412,7 @@ void SCgView::updateActionsState(int idx)
     }
 
     bool const pairType = (mContextObject) && (mContextObject->type() == SCgPair::Type);
+    bool const contourType = (mContextObject) && (mContextObject->type() == SCgContour::Type);
 
     mActionSwapPairOrient->setEnabled(pairType);
     mActionSwapPairOrient->setVisible(pairType);
@@ -428,13 +429,11 @@ void SCgView::updateActionsState(int idx)
     mActionRemovePoints->setEnabled(canRemovePoints);
     mActionRemovePoints->setVisible(pairType);
 
-    mActionChangeType->setEnabled(nodeType || pairType);
-    mActionChangeType->setVisible(nodeType || pairType);
+    mActionChangeType->setEnabled(nodeType || pairType || contourType);
+    mActionChangeType->setVisible(nodeType || pairType || contourType);
 
     mActionChangeIdtf->setEnabled(mContextObject);
     mActionChangeIdtf->setVisible(mContextObject);
-
-    bool const contourType = (mContextObject) && (mContextObject->type() == SCgContour::Type);
 
     mActionContourDelete->setEnabled(contourType);
     mActionContourDelete->setVisible(contourType);

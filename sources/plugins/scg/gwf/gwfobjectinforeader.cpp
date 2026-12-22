@@ -8,6 +8,7 @@
 
 #include <memory>
 
+#include "scgalphabet.h"
 #include "scgobjectsinfo.h"
 #include "scgnode.h"
 #include "scgbus.h"
@@ -50,166 +51,133 @@ void GwfObjectInfoReader::del()
 
 void GwfObjectInfoReader::createTypesMap()
 {
-    // initialize types mapping
-
-    // nodes
-    mGWFType2TypeAlias["node/-/not_define"] = "node/-/not_define";
-    mGWFType2TypeAlias["node/const/not_define"] = "node/-/not_define";
-    mGWFType2TypeAlias["node/const/general_node"] = "node/const/general";
-    mGWFType2TypeAlias["node/const/predmet"] = "node/const/abstract";
-    mGWFType2TypeAlias["node/const/material"] = "node/const/material";
-    mGWFType2TypeAlias["node/const/nopredmet"] = "node/const/struct";
-    mGWFType2TypeAlias["node/const/symmetry"] = "node/const/tuple";
-    mGWFType2TypeAlias["node/const/asymmetry"] = "node/const/tuple";
-    mGWFType2TypeAlias["node/const/attribute"] = "node/const/role";
-    mGWFType2TypeAlias["node/const/relation"] = "node/const/relation";
-    mGWFType2TypeAlias["node/const/atom"] = "node/const/group";
-    mGWFType2TypeAlias["node/const/group"] = "node/const/group";
-
-    mGWFType2TypeAlias["node/var/not_define"] = "node/var/general";
-    mGWFType2TypeAlias["node/var/general_node"] = "node/var/general";
-    mGWFType2TypeAlias["node/var/predmet"] = "node/var/abstract";
-    mGWFType2TypeAlias["node/var/material"] = "node/var/material";
-    mGWFType2TypeAlias["node/var/nopredmet"] = "node/var/struct";
-    mGWFType2TypeAlias["node/var/symmetry"] = "node/var/tuple";
-    mGWFType2TypeAlias["node/var/asymmetry"] = "node/var/tuple";
-    mGWFType2TypeAlias["node/var/attribute"] = "node/var/role";
-    mGWFType2TypeAlias["node/var/relation"] = "node/var/relation";
-    mGWFType2TypeAlias["node/var/atom"] = "node/var/group";
-    mGWFType2TypeAlias["node/var/group"] = "node/var/group";
-
-    mGWFType2TypeAlias["node/meta/not_define"] = "node/-/not_define";
-    mGWFType2TypeAlias["node/meta/general_node"] = "node/var/general";
-    mGWFType2TypeAlias["node/meta/predmet"] = "node/var/abstract";
-    mGWFType2TypeAlias["node/meta/nopredmet"] = "node/var/struct";
-    mGWFType2TypeAlias["node/meta/symmetry"] = "node/var/tuple";
-    mGWFType2TypeAlias["node/meta/asymmetry"] = "node/var/tuple";
-    mGWFType2TypeAlias["node/meta/attribute"] = "node/var/role";
-    mGWFType2TypeAlias["node/meta/relation"] = "node/var/relation";
-    mGWFType2TypeAlias["node/meta/atom"] = "node/var/group";
-    mGWFType2TypeAlias["node/meta/group"] = "node/var/group";
-
-    // pairs
-    mGWFType2TypeAlias["arc/-/-"] = "pair/-/-/-/orient/accessory";
-    mGWFType2TypeAlias["pair/noorient"] = "pair/-/-/-/noorient";
-    mGWFType2TypeAlias["pair/orient"] = "pair/-/-/-/orient";
-
-    mGWFType2TypeAlias["arc/const/pos"] = "pair/const/pos/perm/orient/accessory";
-    mGWFType2TypeAlias["arc/var/pos"] = "pair/var/pos/perm/orient/accessory";
-    mGWFType2TypeAlias["arc/meta/pos"] = "pair/var/pos/perm/orient/accessory";
-
-    mGWFType2TypeAlias["arc/const/neg"] = "pair/const/neg/perm/orient/accessory";
-    mGWFType2TypeAlias["arc/var/neg"] = "pair/var/neg/perm/orient/accessory";
-    mGWFType2TypeAlias["arc/meta/neg"] = "pair/var/neg/perm/orient/accessory";
-
-    mGWFType2TypeAlias["arc/const/fuz"] = "pair/const/fuz/perm/orient/accessory";
-    mGWFType2TypeAlias["arc/var/fuz"] = "pair/var/fuz/perm/orient/accessory";
-    mGWFType2TypeAlias["arc/meta/fuz"] = "pair/var/fuz/perm/orient/accessory";
-
-    mGWFType2TypeAlias["arc/const/pos/temp"] = "pair/const/pos/temp/orient/accessory";
-    mGWFType2TypeAlias["arc/var/pos/temp"] = "pair/var/pos/temp/orient/accessory";
-    mGWFType2TypeAlias["arc/meta/pos/temp"] = "pair/var/pos/temp/orient/accessory";
-
-    mGWFType2TypeAlias["arc/const/neg/temp"] = "pair/const/neg/temp/orient/accessory";
-    mGWFType2TypeAlias["arc/var/neg/temp"] = "pair/var/neg/temp/orient/accessory";
-    mGWFType2TypeAlias["arc/meta/neg/temp"] = "pair/var/neg/temp/orient/accessory";
-
-    mGWFType2TypeAlias["arc/const/fuz/temp"] = "pair/const/fuz/temp/orient/accessory";
-    mGWFType2TypeAlias["arc/var/fuz/temp"] = "pair/var/fuz/temp/orient/accessory";
-    mGWFType2TypeAlias["arc/meta/fuz/temp"] = "pair/var/fuz/temp/orient/accessory";
-
-    mGWFType2TypeAlias["pair/const/synonym"] = "pair/const/-/-/noorien";
-    mGWFType2TypeAlias["pair/var/noorient"] = "pair/var/-/-/noorien";
-    mGWFType2TypeAlias["pair/meta/noorient"] = "pair/var/-/-/noorien";
-
-    mGWFType2TypeAlias["pair/const/orient"] = "pair/const/-/-/orient";
-    mGWFType2TypeAlias["pair/var/orient"] = "pair/var/-/-/orient";
-    mGWFType2TypeAlias["pair/meta/orient"] = "pair/var/-/-/orient";
-
-    //deprecated. For supporting old format.
-    mGWFType2TypeAlias["pair/rail/noorient"] = "pair/var/-/-/noorien";
-    mGWFType2TypeAlias["pair/rail/orient"] = "pair/var/-/-/orient";
-    mGWFType2TypeAlias["pair/rail2/noorient"] = "pair/var/-/-/noorien";
-    mGWFType2TypeAlias["pair/rail2/orient"] = "pair/var/-/-/orient";
+    // All GWF type strings are canonicalised in normalizeTypeAlias(); the
+    // table is intentionally left empty so canonical KBE 0.7.x aliases,
+    // legacy 0.3/0.4 spellings and old OSTIS arc names all go through the
+    // same normalisation path.
 }
 
 QString GwfObjectInfoReader::normalizeTypeAlias(const QString &type, int objectType) const
 {
     const QStringList parts = type.trimmed().split('/');
-
-    const auto structPart = [](const QString &value) -> QString {
-        if (value == "predmet" || value == "abstract") return "abstract";
-        if (value == "nopredmet" || value == "struct") return "struct";
-        if (value == "symmetry" || value == "asymmetry" || value == "tuple") return "tuple";
-        if (value == "attribute" || value == "role") return "role";
-        if (value == "atom" || value == "group") return "group";
-        if (value == "super_group") return "super_group";
-        if (value == "terminal") return "terminal";
-        if (value == "relation") return "relation";
-        if (value == "material") return "material";
-        if (value == "not_define") return "not_define";
-        if (value == "general_node" || value == "general") return "general";
-        return "general";
+    const auto allowed = [](const QString &value, const QStringList &values) {
+        return values.contains(value);
     };
+
+    const QStringList constTypes = { "const", "var", "meta" };
+    const QStringList posTypes = { "pos", "neg", "fuz" };
+    const QStringList permTypes = { "perm", "temp", "any" };
 
     if (objectType == SCgNode::Type)
     {
         if (parts.size() < 2 || parts.first() != "node")
-            return "node/const/general";
+            return QStringLiteral("node/const/perm/general");
 
         QString constType = parts.value(1);
-        if (constType == "meta")
-            constType = "var"; // older editor had no meta nodes
-        if (constType != "const" && constType != "var" && constType != "-")
+        if (!allowed(constType, constTypes))
             constType = "const";
 
-        if (parts.size() >= 4 &&
-            (parts.at(2) == "perm" || parts.at(2) == "temp" || parts.at(2) == "any"))
+        QString permanency = "perm";
+        QString structural = "general";
+        if (parts.size() >= 4 && allowed(parts.at(2), permTypes))
         {
-            return QString("node/%1/%2/%3")
-                    .arg(constType, parts.at(2), structPart(parts.at(3)));
+            permanency = parts.at(2);
+            structural = parts.at(3);
         }
+        else if (parts.size() >= 3)
+            structural = parts.at(2);
 
-        return QString("node/%1/%2").arg(constType, structPart(parts.value(2)));
+        const SCgAlphabet::SCgNodeStructType structCode =
+                SCgAlphabet::getInstance().aliasToStructCode(structural);
+        structural = structCode == SCgAlphabet::StructUnknown
+                ? QStringLiteral("general")
+                : SCgAlphabet::getInstance().aliasFromStructCode(structCode);
+
+        if (structural == QLatin1String("not_define"))
+            return QStringLiteral("node/-/-/not_define");
+        return QStringLiteral("node/%1/%2/%3").arg(constType, permanency, structural);
     }
 
     if (objectType == SCgPair::Type)
     {
         if (parts.isEmpty() || parts.first().isEmpty())
-            return "pair/const/pos/perm/orient/accessory";
+            return QStringLiteral("pair/const/pos/perm/orient/membership");
 
-        if (parts.first() == "pair" && parts.size() >= 5)
+        if (parts.first() == QLatin1String("pair"))
         {
-            const QString constType = parts.at(1);
-            const QString positivity = parts.at(2);
-            const QString permanency = parts.at(3);
-            const QString orientation = parts.at(4);
-            QString result = QString("pair/%1/%2/%3/%4")
-                    .arg(constType, positivity, permanency, orientation);
-
-            if (parts.size() > 5)
+            if (parts.size() == 2 &&
+                (parts.at(1) == QLatin1String("orient") ||
+                 parts.at(1) == QLatin1String("noorient")))
             {
-                const QString accessory = parts.at(5);
-                if (accessory == "accessory" || accessory == "membership")
-                    result += "/" + accessory;
+                return QStringLiteral("pair/-/-/-/%1").arg(parts.at(1));
             }
-            return result;
+
+            if (parts.size() >= 5)
+            {
+                QString constType = allowed(parts.at(1), constTypes)
+                        ? parts.at(1) : QStringLiteral("-");
+                QString positivity = allowed(parts.at(2), posTypes)
+                        ? parts.at(2) : QStringLiteral("-");
+                QString permanency = allowed(parts.at(3), permTypes)
+                        ? parts.at(3) : QStringLiteral("perm");
+                QString orientation = parts.at(4) == QLatin1String("orient")
+                        ? QStringLiteral("orient") : QStringLiteral("noorien");
+
+                if (positivity == QLatin1String("-"))
+                    return QStringLiteral("pair/%1/-/%2/%3")
+                            .arg(constType, permanency, orientation);
+
+                const QString accessory = parts.size() > 5 ? parts.at(5) : QString();
+                if (accessory == QLatin1String("membership") ||
+                    accessory == QLatin1String("accessory"))
+                {
+                    return QStringLiteral("pair/%1/%2/%3/orient/membership")
+                            .arg(constType, positivity, permanency);
+                }
+                return QStringLiteral("pair/%1/%2/%3/%4")
+                        .arg(constType, positivity, permanency, orientation);
+            }
+
+            // Legacy three-part spellings such as pair/const/orient and
+            // pair/const/synonym.
+            QString constType = allowed(parts.value(1), constTypes)
+                    ? parts.at(1) : QStringLiteral("-");
+            const QString tail = parts.value(2);
+            if (tail == QLatin1String("orient") || tail == QLatin1String("noorient"))
+                return QStringLiteral("pair/%1/-/perm/%2")
+                        .arg(constType,
+                             tail == QLatin1String("orient")
+                                     ? QStringLiteral("orient")
+                                     : QStringLiteral("noorien"));
+            if (tail == QLatin1String("synonym"))
+                return QStringLiteral("pair/%1/-/perm/noorien").arg(constType);
+            return QStringLiteral("pair/%1/-/perm/orient").arg(constType);
         }
 
-        if (parts.first() == "arc")
+        if (parts.first() == QLatin1String("arc"))
         {
-            const QString constType = parts.size() > 1 &&
-                    (parts.at(1) == "const" || parts.at(1) == "var" || parts.at(1) == "meta")
-                    ? parts.at(1) : "-";
-            const QString positivity = parts.size() > 2 &&
-                    (parts.at(2) == "pos" || parts.at(2) == "neg" || parts.at(2) == "fuz")
-                    ? parts.at(2) : "-";
-            const QString permanency = type.contains("temp") ? "temp" : "perm";
-            return QString("pair/%1/%2/%3/orient/accessory")
+            QString constType = allowed(parts.value(1), constTypes)
+                    ? parts.at(1) : QStringLiteral("-");
+            QString positivity = allowed(parts.value(2), posTypes)
+                    ? parts.at(2) : QStringLiteral("-");
+            const QString permanency = type.contains(QLatin1String("temp"))
+                    ? QStringLiteral("temp") : QStringLiteral("perm");
+            if (positivity == QLatin1String("-"))
+                return QStringLiteral("pair/%1/-/%2/orient").arg(constType, permanency);
+            return QStringLiteral("pair/%1/%2/%3/orient/membership")
                     .arg(constType, positivity, permanency);
         }
 
-        return "pair/const/pos/perm/orient/accessory";
+        return QStringLiteral("pair/const/pos/perm/orient/membership");
+    }
+
+    if (objectType == SCgContour::Type)
+    {
+        QString constType = allowed(parts.value(1), QStringList{ "const", "var" })
+                ? parts.at(1) : QStringLiteral("const");
+        const QString permanency = allowed(parts.value(2), permTypes)
+                ? parts.at(2) : QStringLiteral("perm");
+        return QStringLiteral("contour/%1/%2").arg(constType, permanency);
     }
 
     return type;
