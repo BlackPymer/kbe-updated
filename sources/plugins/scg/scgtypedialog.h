@@ -7,7 +7,16 @@
 #pragma once
 
 #include <QDialog>
-class QGroupBox;
+#include <QMap>
+#include <QPair>
+
+class QButtonGroup;
+class QGridLayout;
+class QHBoxLayout;
+class QLabel;
+class QPushButton;
+class QShortcut;
+class QWidget;
 
 /*! \brief Dialog for selecting type of SCg-object
  *
@@ -32,21 +41,37 @@ public slots:
     void onChooseType();
 
 private:
-    //! Place buttons, each representing one available type, on dialog
+    struct ModeDef {
+        QString id;
+        QString title;
+        QString key;
+        bool temporary;
+    };
+
+    void buildUi();
     void displayTypes();
-    void addTypeButton(const QIcon& icon, const QString& text, int hotkey, QWidget* parent);
+    void rebuildTypeGrid();
+    void addModeButton(const ModeDef &mode, QWidget *parent, QButtonGroup *group, int index);
+    void addTypeButton(const QIcon& icon, const QString& alias, const QString &label,
+                       int hotkey, QGridLayout *layout, int row, int col);
+    QString displayNameForAlias(const QString &alias) const;
+    void setCurrentModeIndex(int index);
+    void updatePreview();
 
     const int mObjectType;
-
-    //! If slot onChooseType() was called by one of the buttons
-    //! mChosenType will contain chosen type.
     QString mChosenType;
+    QString mCurrentModeId;
+    QList<ModeDef> mModes;
+    QMap<QString, QList<QPair<QString, QIcon> > > mTypesByMode;
+    QList<QPair<QString, QIcon> > mUnknownTypes;
+    QList<QShortcut*> mTypeShortcuts;
 
-    QGroupBox* mConstPermGroup;
-    QGroupBox* mVarPermGroup;
-    QGroupBox* mMetaPermGroup;
-    QGroupBox* mConstTempGroup;
-    QGroupBox* mVarTempGroup;
-    QGroupBox* mMetaTempGroup;
-    QGroupBox* mUnknownGroup;
+    QWidget *mModePanel = nullptr;
+    QWidget *mGridHost = nullptr;
+    QGridLayout *mGridLayout = nullptr;
+    QWidget *mUnknownHost = nullptr;
+    QHBoxLayout *mUnknownLayout = nullptr;
+    QLabel *mPreviewIcon = nullptr;
+    QLabel *mPreviewAlias = nullptr;
+    QButtonGroup *mModeGroup = nullptr;
 };
