@@ -27,7 +27,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build zip \
+            build-essential cmake ninja-build zip patchelf \
             qtbase5-dev qtbase5-dev-tools qt5-qmake qt5-qmake-bin \
             libqt5svg5-dev libqt5concurrent5t64 libqt5test5t64 \
             libantlr3c-dev libantlr3c-3.4-0
@@ -55,6 +55,10 @@ jobs:
           set -euo pipefail
           pkg="$(ls -d dist/KBE-Studio-*-linux-x86_64)"
           QT_QPA_PLATFORM=offscreen "$pkg/run-kbe.sh" --check-tls
+          # The packaged ELF must also work when launched directly.
+          readelf -d "$pkg/kbe" | grep -q 'RPATH.*\$ORIGIN/lib'
+          ldd "$pkg/kbe" | grep -q "$pkg/lib/libQt5Core"
+          QT_QPA_PLATFORM=offscreen "$pkg/kbe" --check-tls
           echo "Linux packaged TLS check OK"
 
       - name: Test auto-updater

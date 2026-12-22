@@ -10,6 +10,7 @@ NAME="KBE-Studio-${VERSION}-linux-x86_64"
 DIST="$ROOT/dist/$NAME"
 QTPLUGINS="${QTPLUGINS:-/usr/lib/x86_64-linux-gnu/qt5/plugins}"
 QTLIB="$(cd "$(dirname "$(dirname "$QTPLUGINS")")" && pwd)"
+QT_PREFIX="${QT_PREFIX:-$ROOT/.qt5/usr}"
 
 if [ ! -x "$BUILD/bin/kbe" ]; then
     echo "Build KBE first: $ROOT/scripts/build.sh" >&2
@@ -27,6 +28,17 @@ mkdir -p "$DIST/example/ru/space"
 mkdir -p "$DIST/tools" "$DIST/docs"
 
 cp "$BUILD/bin/kbe" "$DIST/kbe"
+
+# Make the ELF binary runnable directly (./kbe) on machines without the
+# build-time Qt: use $ORIGIN-relative RPATHs instead of the build tree path.
+# Old-style DT_RPATH is inherited by dlopen'ed Qt/KBE plugins.
+PATCHELF="${PATCHELF:-patchelf}"
+if ! command -v "$PATCHELF" >/dev/null 2>&1; then
+    echo "patchelf is required to package a portable Linux build" >&2
+    exit 1
+fi
+"$PATCHELF" --force-rpath --set-rpath '$ORIGIN/lib' "$DIST/kbe"
+
 cp "$ROOT/tools/kbe_mcp.py" "$DIST/tools/kbe_mcp.py"
 cp "$ROOT/tools/kbe_update.py" "$DIST/tools/kbe_update.py"
 cp "$ROOT/docs/MCP.md" "$DIST/docs/MCP.md"
@@ -38,6 +50,9 @@ if [ -f "$BUILD/bin/plugins/scs.so" ]; then
     cp "$BUILD/bin/plugins/scs.so" "$DIST/plugins/"
 fi
 cp "$ROOT/example/ru/space/sun_system.gwf" "$DIST/example/ru/space/"
+for plugin in "$DIST/plugins"/*.so; do
+    "$PATCHELF" --force-rpath --set-rpath '$ORIGIN/../lib' "$plugin"
+done
 
 copy_qt_plugin() {
     local source="$1"
@@ -64,8 +79,10 @@ done
 
 # Resolve dependencies against the same Qt tree as the bundled plugins so
 # lib/ and qtplugins/ come from the same Qt build even when the build tree
-# was configured against a different copy of Qt.
-export LD_LIBRARY_PATH="$QTLIB:${LD_LIBRARY_PATH:-}"
+# was configured against a different copy of Qt.  The local Qt kit stays as
+# a fallback for non-Qt libraries (for example antlr3c) that are not
+# installed system-wide.
+export LD_LIBRARY_PATH="$QTLIB:$QT_PREFIX/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
 
 # Optional xcb helper loaded via dlopen rather than DT_NEEDED.
 for extra in /usr/lib/x86_64-linux-gnu/libxcb-cursor.so.0; do
@@ -86,7 +103,11 @@ while [ ${#queue[@]} -gt 0 ]; do
     queue=("${queue[@]:1}")
 
     while IFS= read -r line; do
-        dep="$(printf '%s\n' "$line" | awk '{for(i=1;i<=NF;i++) if ($i ~ /^\//) {print $i; exit}}')"
+        # Paths may contain spaces; strip everything up to the path and the
+        # trailing "(0x...)" load address instead of splitting on spaces.
+        dep="$(printf '%s\n' "$line" | sed -n -E \
+            -e 's/^.*=> (\/.*) \(0x[0-9a-f]+\)$/\1/p' \
+            -e 's/^[[:space:]]*(\/.*) \(0x[0-9a-f]+\)$/\1/p' | head -n1)"
         [ -n "$dep" ] || continue
         [ -f "$dep" ] || continue
         base="$(basename "$dep")"
@@ -160,12 +181,12 @@ KBE Studio 0.7.3 — Linux x86_64
 Нужен обычный графический сеанс X11 или Wayland/XWayland.
 
 Запуск:
-  chmod +x run-kbe.sh
+  ./kbe
+или
   ./run-kbe.sh
 
-Почему не просто ./kbe:
-  run-kbe.sh подставляет в LD_LIBRARY_PATH/QT_PLUGIN_PATH библиотеки и
-  плагины Qt, которые лежат рядом в папках lib/ и qtplugins/.
+Оба варианта используют Qt-библиотеки и плагины, которые лежат рядом
+в папках lib/ и qtplugins/; системный Qt устанавливать не нужно.
 
 SCS + SCG:
   File → New → "SCG + SCS project (two files)".

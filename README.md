@@ -138,12 +138,15 @@ cmake --build build --parallel
 ```
 
 Creates `dist/KBE-Studio-0.7.3-linux-x86_64.zip` with the application, Qt
-libraries/plugins and a `run-kbe.sh` launcher. Recipient platform: **Linux
-x86_64, Ubuntu 24.04+** (the binary is built against glibc 2.39). They only
-need to unzip and run:
+libraries/plugins and a `run-kbe.sh` launcher. The packaged `kbe` binary has
+an `$ORIGIN/lib` RPATH, so it also runs directly. Packaging needs `patchelf`
+(`sudo apt install patchelf`). Recipient platform: **Linux x86_64, Ubuntu
+24.04+** (the binary is built against glibc 2.39). They only need to unzip
+and run either:
 
 ```bash
-chmod +x run-kbe.sh
+./kbe
+# or
 ./run-kbe.sh
 ```
 
