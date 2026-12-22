@@ -8,7 +8,8 @@ BUILD="${BUILD_DIR:-$ROOT/build}"
 VERSION="0.7.3"
 NAME="KBE-Studio-${VERSION}-linux-x86_64"
 DIST="$ROOT/dist/$NAME"
-QTPLUGINS="/usr/lib/x86_64-linux-gnu/qt5/plugins"
+QTPLUGINS="${QTPLUGINS:-/usr/lib/x86_64-linux-gnu/qt5/plugins}"
+QTLIB="$(cd "$(dirname "$(dirname "$QTPLUGINS")")" && pwd)"
 
 if [ ! -x "$BUILD/bin/kbe" ]; then
     echo "Build KBE first: $ROOT/scripts/build.sh" >&2
@@ -60,6 +61,11 @@ for dir in wayland-shell-integration wayland-graphics-integration-client; do
         [ -f "$p" ] && cp "$p" "$DIST/qtplugins/$dir/"
     done
 done
+
+# Resolve dependencies against the same Qt tree as the bundled plugins so
+# lib/ and qtplugins/ come from the same Qt build even when the build tree
+# was configured against a different copy of Qt.
+export LD_LIBRARY_PATH="$QTLIB:${LD_LIBRARY_PATH:-}"
 
 # Optional xcb helper loaded via dlopen rather than DT_NEEDED.
 for extra in /usr/lib/x86_64-linux-gnu/libxcb-cursor.so.0; do
