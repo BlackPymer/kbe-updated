@@ -23,8 +23,9 @@
 
 #include <algorithm>
 
-
-SCgTypeSelectionDialog::SCgTypeSelectionDialog(int objectType, QWidget* parent)
+SCgTypeSelectionDialog::SCgTypeSelectionDialog(int objectType,
+                                               const QString &currentType,
+                                               QWidget* parent)
     : QDialog(parent)
     , mObjectType(objectType)
 {
@@ -33,10 +34,32 @@ SCgTypeSelectionDialog::SCgTypeSelectionDialog(int objectType, QWidget* parent)
 
     buildUi();
     displayTypes();
+
+    const QString normalized = normalizeCurrentAlias(currentType);
+    if (!normalized.isEmpty())
+        mSelectedAlias = normalized;
+
+    int modeIndex = modeIndexForAlias(mSelectedAlias);
+    if (modeIndex < 0)
+        modeIndex = 0;
+
     if (!mModes.isEmpty())
-        setCurrentModeIndex(0);
+        setCurrentModeIndex(modeIndex);
     else
         rebuildTypeGrid();
+
+    // If the current type belongs to the "other/unknown" group, focus it.
+    if (!mSelectedAlias.isEmpty())
+    {
+        for (QPushButton *button : mUnknownButtons)
+        {
+            if (button->property("typeAlias").toString() == mSelectedAlias)
+            {
+                button->setFocus(Qt::OtherFocusReason);
+                break;
+            }
+        }
+    }
 }
 
 void SCgTypeSelectionDialog::buildUi()
@@ -85,7 +108,7 @@ void SCgTypeSelectionDialog::buildUi()
         if (mObjectType == SCgNode::Type)
         {
             QLabel *permLabel = new QLabel(tr("Permanent"), mModePanel);
-            permLabel->setStyleSheet(QStringLiteral("color:#555; font-weight:600;"));
+            permLabel->setStyleSheet(QStringLiteral("font-weight:600;"));
             modePanelLayout->addWidget(permLabel);
 
             QWidget *permRow = new QWidget(mModePanel);
@@ -97,7 +120,7 @@ void SCgTypeSelectionDialog::buildUi()
             modePanelLayout->addWidget(permRow);
 
             QLabel *tempLabel = new QLabel(tr("Temporary"), mModePanel);
-            tempLabel->setStyleSheet(QStringLiteral("color:#555; font-weight:600; margin-top:2px;"));
+            tempLabel->setStyleSheet(QStringLiteral("font-weight:600; margin-top:2px;"));
             modePanelLayout->addWidget(tempLabel);
 
             QWidget *tempRow = new QWidget(mModePanel);
@@ -135,14 +158,12 @@ void SCgTypeSelectionDialog::buildUi()
     mGridLayout->setVerticalSpacing(6);
     mainLayout->addWidget(mGridHost);
 
-    QWidget *unknownHost = new QWidget(this);
-    QHBoxLayout *unknownLayout = new QHBoxLayout(unknownHost);
-    unknownLayout->setContentsMargins(0, 4, 0, 0);
-    unknownLayout->setSpacing(6);
-    unknownLayout->addStretch(1);
-    mainLayout->addWidget(unknownHost);
-    // unknown button will be added in displayTypes() if present
-    unknownHost->setObjectName(QStringLiteral("unknownHost"));
+    mUnknownHost = new QWidget(this);
+    mUnknownLayout = new QHBoxLayout(mUnknownHost);
+    mUnknownLayout->setContentsMargins(0, 4, 0, 0);
+    mUnknownLayout->setSpacing(6);
+    mUnknownLayout->addStretch(1);
+    mainLayout->addWidget(mUnknownHost);
 
     QFrame *line2 = new QFrame(this);
     line2->setFrameShape(QFrame::HLine);
@@ -159,7 +180,6 @@ void SCgTypeSelectionDialog::buildUi()
     previewLayout->addWidget(mPreviewIcon);
     mPreviewAlias = new QLabel(previewRow);
     mPreviewAlias->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    mPreviewAlias->setStyleSheet(QStringLiteral("color:#333;"));
     previewLayout->addWidget(mPreviewAlias, 1);
 
     QDialogButtonBox *box = new QDialogButtonBox(QDialogButtonBox::Cancel, previewRow);
@@ -179,13 +199,15 @@ void SCgTypeSelectionDialog::addModeButton(const ModeDef &mode, QWidget *parent,
     btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     btn->setToolTip(mode.key);
     btn->setFocusPolicy(Qt::StrongFocus);
+    // Checked/focused buttons use a light accent background; force dark text
+    // explicitly so it stays readable in both light and dark application themes.
     btn->setStyleSheet(QStringLiteral(
         "QPushButton { text-align: left; padding: 4px 8px; }"
-        "QPushButton:checked { border: 1px solid #4a90d9; background: #eaf2ff; }"));
+        "QPushButton:checked { border: 1px solid #4a90d9; background: #eaf2ff; color: #111827; }"
+        "QPushButton:checked:hover { border-color: #4a90d9; background: #dbe9ff; color: #111827; }"));
 
     // Use a representative original icon for the mode (general node / orient pair / contour).
     SCgAlphabet &alphabet = SCgAlphabet::getInstance();
-    SCgAlphabet::SCgObjectTypesMap sample;
     if (mObjectType == SCgNode::Type)
     {
         const QStringList parts = mode.id.split(QLatin1Char('/'));
@@ -253,6 +275,8 @@ void SCgTypeSelectionDialog::displayTypes()
 {
     SCgAlphabet& alphabet = SCgAlphabet::getInstance();
     mTypesByMode.clear();
+    mUnknownTypes.clear();
+    mUnknownButtons.clear();
 
     if (mObjectType == SCgNode::Type)
     {
@@ -278,7 +302,9 @@ void SCgTypeSelectionDialog::displayTypes()
         alphabet.getNodeTypes(SCgAlphabet::ConstUnknown, unknown);
         for (auto it = unknown.cbegin(); it != unknown.cend(); ++it)
             mUnknownTypes.append(qMakePair(it.key(), it.value()));
-        std::sort(mUnknownTypes.begin(), mUnknownTypes.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+        std::sort(mUnknownTypes.begin(), mUnknownTypes.end(), [](const auto &a, const auto &b) {
+            return a.first < b.first;
+        });
     }
     else if (mObjectType == SCgPair::Type)
     {
@@ -299,7 +325,9 @@ void SCgTypeSelectionDialog::displayTypes()
         alphabet.getPairTypes(SCgAlphabet::ConstUnknown, unknown);
         for (auto it = unknown.cbegin(); it != unknown.cend(); ++it)
             mUnknownTypes.append(qMakePair(it.key(), it.value()));
-        std::sort(mUnknownTypes.begin(), mUnknownTypes.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+        std::sort(mUnknownTypes.begin(), mUnknownTypes.end(), [](const auto &a, const auto &b) {
+            return a.first < b.first;
+        });
     }
     else if (mObjectType == SCgContour::Type)
     {
@@ -317,14 +345,16 @@ void SCgTypeSelectionDialog::displayTypes()
         }
     }
 
-    // Build unknown buttons (pairs/nodes may expose an "unknown" entry).
+    // Build unknown/other type buttons (for example node/-/-/not_define).
     if (mUnknownHost && mUnknownLayout)
     {
         while (mUnknownLayout->count() > 1)
         {
             QLayoutItem *item = mUnknownLayout->takeAt(0);
-            if (!item) break;
-            if (QWidget *w = item->widget()) w->deleteLater();
+            if (!item)
+                break;
+            if (QWidget *w = item->widget())
+                w->deleteLater();
             delete item;
         }
 
@@ -336,7 +366,7 @@ void SCgTypeSelectionDialog::displayTypes()
         {
             mUnknownHost->show();
             QLabel *label = new QLabel(tr("Other:"), mUnknownHost);
-            label->setStyleSheet(QStringLiteral("color:#555;"));
+            label->setStyleSheet(QStringLiteral("font-weight:600; margin-right:2px;"));
             mUnknownLayout->insertWidget(0, label);
 
             int pos = 1;
@@ -350,12 +380,21 @@ void SCgTypeSelectionDialog::displayTypes()
                     text = key + QStringLiteral("  ") + text;
                 QPushButton *button = new QPushButton(entry.second, text, mUnknownHost);
                 button->setProperty("typeAlias", entry.first);
+                button->setCheckable(true);
+                button->setChecked(entry.first == mSelectedAlias);
                 button->setIconSize(QSize(72, 24));
-                button->setToolTip(key.isEmpty() ? entry.first : QStringLiteral("%1  (%2)").arg(key, entry.first));
-                button->setMinimumHeight(30);
+                button->setToolTip(key.isEmpty() ? entry.first
+                                                 : QStringLiteral("%1  (%2)").arg(key, entry.first));
+                button->setMinimumHeight(32);
                 button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+                button->setStyleSheet(QStringLiteral(
+                    "QPushButton { text-align: left; padding: 5px 8px; }"
+                    "QPushButton:checked, QPushButton:focus, QPushButton:checked:hover,"
+                    " QPushButton:focus:hover { border: 1px solid #4a90d9;"
+                    " background: #eaf2ff; color: #111827; }"));
                 connect(button, SIGNAL(clicked(bool)), this, SLOT(onChooseType()));
                 mUnknownLayout->insertWidget(pos++, button, 1);
+                mUnknownButtons.append(button);
 
                 if (!key.isEmpty())
                 {
@@ -374,6 +413,10 @@ void SCgTypeSelectionDialog::rebuildTypeGrid()
     if (!mGridLayout)
         return;
 
+    for (QShortcut *sc : mTypeShortcuts)
+        delete sc;
+    mTypeShortcuts.clear();
+
     while (QLayoutItem *item = mGridLayout->takeAt(0))
     {
         if (QWidget *w = item->widget())
@@ -386,10 +429,15 @@ void SCgTypeSelectionDialog::rebuildTypeGrid()
     int row = 0;
     int col = 0;
     int hotkey = 1;
+    QPushButton *selectedButton = nullptr;
     for (const auto &entry : list)
     {
-        addTypeButton(entry.second, entry.first, displayNameForAlias(entry.first),
-                      hotkey++, mGridLayout, row, col);
+        const bool selected = !mSelectedAlias.isEmpty() && entry.first == mSelectedAlias;
+        QPushButton *button = addTypeButton(entry.second, entry.first,
+                                            displayNameForAlias(entry.first),
+                                            hotkey++, mGridLayout, row, col, selected);
+        if (selected)
+            selectedButton = button;
         ++col;
         if (col >= columns)
         {
@@ -398,28 +446,38 @@ void SCgTypeSelectionDialog::rebuildTypeGrid()
         }
     }
 
+    if (selectedButton)
+        selectedButton->setFocus(Qt::OtherFocusReason);
+
     updatePreview();
 }
 
-void SCgTypeSelectionDialog::addTypeButton(const QIcon& icon, const QString& alias,
-                                           const QString &label,
-                                           int hotkey, QGridLayout *layout, int row, int col)
+QPushButton *SCgTypeSelectionDialog::addTypeButton(const QIcon& icon, const QString& alias,
+                                                   const QString &label,
+                                                   int hotkey, QGridLayout *layout,
+                                                   int row, int col, bool selected)
 {
     QPushButton *button = new QPushButton(icon, QStringLiteral("%1  %2").arg(QString::number(hotkey), label), mGridHost);
     button->setProperty("typeAlias", alias);
+    button->setCheckable(true);
+    button->setChecked(selected);
     button->setIconSize(mObjectType == SCgContour::Type ? QSize(90, 24) : QSize(72, 24));
     button->setToolTip(QStringLiteral("%1  (%2)").arg(QString::number(hotkey), alias));
     button->setMinimumHeight(38);
     button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     button->setStyleSheet(QStringLiteral(
         "QPushButton { text-align: left; padding: 6px 8px; }"
-        "QPushButton:focus { border: 1px solid #4a90d9; background: #eef5ff; }"));
+        "QPushButton:checked, QPushButton:focus, QPushButton:checked:hover,"
+        " QPushButton:focus:hover { border: 1px solid #4a90d9;"
+        " background: #eef5ff; color: #111827; }"));
     connect(button, SIGNAL(clicked(bool)), this, SLOT(onChooseType()));
     layout->addWidget(button, row, col);
 
     QShortcut *shortcut = new QShortcut(QKeySequence(QString::number(hotkey)), this);
     shortcut->setContext(Qt::WidgetWithChildrenShortcut);
     connect(shortcut, &QShortcut::activated, button, &QPushButton::click);
+    mTypeShortcuts.append(shortcut);
+    return button;
 }
 
 QString SCgTypeSelectionDialog::displayNameForAlias(const QString &alias) const
@@ -462,7 +520,6 @@ QString SCgTypeSelectionDialog::displayNameForAlias(const QString &alias) const
         if (parts.size() == 6 && parts.value(5) == QLatin1String("membership"))
         {
             const QString pos = parts.value(2);
-            const QString perm = parts.value(3);
             QString name;
             if (pos == QLatin1String("pos")) name = tr("Membership, positive");
             else if (pos == QLatin1String("neg")) name = tr("Membership, negative");
@@ -484,10 +541,166 @@ QString SCgTypeSelectionDialog::displayNameForAlias(const QString &alias) const
     return alias;
 }
 
+QString SCgTypeSelectionDialog::canonicalNodeAlias(const QString &alias) const
+{
+    const QStringList parts = alias.split(QLatin1Char('/'));
+    if (parts.size() < 3 || parts.value(0) != QLatin1String("node"))
+        return QString();
+
+    if (parts.value(1) == QLatin1String("-") ||
+        parts.contains(QStringLiteral("not_define")))
+        return QStringLiteral("node/-/-/not_define");
+
+    const QString constPart = parts.value(1);
+    QString permPart;
+    QString structPart;
+    if (parts.size() >= 4 &&
+        (parts.value(2) == QLatin1String("perm") ||
+         parts.value(2) == QLatin1String("temp") ||
+         parts.value(2) == QLatin1String("any")))
+    {
+        permPart = parts.value(2) == QLatin1String("temp") ? QStringLiteral("temp")
+                                                           : QStringLiteral("perm");
+        structPart = parts.value(3);
+    }
+    else
+    {
+        permPart = QStringLiteral("perm");
+        structPart = parts.value(2);
+    }
+
+    if (structPart == QLatin1String("abstract"))
+        structPart = QStringLiteral("general");
+    else if (structPart == QLatin1String("material"))
+        structPart = QStringLiteral("terminal");
+
+    return QStringLiteral("node/%1/%2/%3").arg(constPart, permPart, structPart);
+}
+
+bool SCgTypeSelectionDialog::hasAlias(const QString &alias) const
+{
+    if (alias.isEmpty())
+        return false;
+    for (auto it = mTypesByMode.constBegin(); it != mTypesByMode.constEnd(); ++it)
+    {
+        for (const auto &entry : it.value())
+        {
+            if (entry.first == alias)
+                return true;
+        }
+    }
+    for (const auto &entry : mUnknownTypes)
+    {
+        if (entry.first == alias)
+            return true;
+    }
+    return false;
+}
+
+bool SCgTypeSelectionDialog::aliasInCurrentMode(const QString &alias) const
+{
+    if (alias.isEmpty())
+        return false;
+    const auto &list = mTypesByMode[mCurrentModeId];
+    for (const auto &entry : list)
+    {
+        if (entry.first == alias)
+            return true;
+    }
+    return false;
+}
+
+bool SCgTypeSelectionDialog::aliasIsUnknown(const QString &alias) const
+{
+    for (const auto &entry : mUnknownTypes)
+    {
+        if (entry.first == alias)
+            return true;
+    }
+    return false;
+}
+
+QString SCgTypeSelectionDialog::normalizeCurrentAlias(const QString &alias) const
+{
+    if (alias.isEmpty())
+        return QString();
+
+    if (hasAlias(alias))
+        return alias;
+
+    if (mObjectType == SCgNode::Type)
+    {
+        const QString candidate = canonicalNodeAlias(alias);
+        if (!candidate.isEmpty() && hasAlias(candidate))
+            return candidate;
+    }
+    else if (mObjectType == SCgPair::Type)
+    {
+        QString candidate = alias;
+        candidate.replace(QStringLiteral("/noorient"), QStringLiteral("/noorien"));
+        if (hasAlias(candidate))
+            return candidate;
+    }
+
+    return alias;
+}
+
+QIcon SCgTypeSelectionDialog::iconForAlias(const QString &alias) const
+{
+    for (auto it = mTypesByMode.constBegin(); it != mTypesByMode.constEnd(); ++it)
+    {
+        for (const auto &entry : it.value())
+        {
+            if (entry.first == alias)
+                return entry.second;
+        }
+    }
+    for (const auto &entry : mUnknownTypes)
+    {
+        if (entry.first == alias)
+            return entry.second;
+    }
+    return QIcon();
+}
+
+int SCgTypeSelectionDialog::modeIndexForAlias(const QString &alias) const
+{
+    if (alias.isEmpty())
+        return -1;
+
+    const QStringList parts = alias.split(QLatin1Char('/'));
+    if (parts.isEmpty())
+        return -1;
+
+    QString modeId;
+    if (mObjectType == SCgNode::Type && parts.value(0) == QLatin1String("node"))
+    {
+        const QString perm = parts.value(2) == QLatin1String("temp") ? QStringLiteral("temp")
+                                                                    : QStringLiteral("perm");
+        modeId = QStringLiteral("%1/%2").arg(parts.value(1), perm);
+    }
+    else if (mObjectType == SCgPair::Type && parts.value(0) == QLatin1String("pair"))
+    {
+        modeId = parts.value(1);
+    }
+    else if (mObjectType == SCgContour::Type && parts.value(0) == QLatin1String("contour"))
+    {
+        modeId = parts.value(1);
+    }
+
+    for (int i = 0; i < mModes.size(); ++i)
+    {
+        if (mModes.at(i).id == modeId)
+            return i;
+    }
+    return -1;
+}
+
 void SCgTypeSelectionDialog::setCurrentModeIndex(int index)
 {
     if (index < 0 || index >= mModes.size())
         return;
+
     mCurrentModeId = mModes.at(index).id;
     if (mModeGroup)
     {
@@ -503,19 +716,21 @@ void SCgTypeSelectionDialog::updatePreview()
     if (!mPreviewAlias || !mPreviewIcon)
         return;
 
-    // Show a neutral hint; actual chosen type is set on click.
-    const QString modeName = mCurrentModeId.isEmpty() ? QString() : mCurrentModeId;
-    mPreviewAlias->setText(modeName.isEmpty()
-                           ? tr("Select a type")
-                           : tr("Mode: %1 — click a type or press 1..8").arg(modeName));
-
-    // Preview icon: use mode representative.
-    if (!mCurrentModeId.isEmpty() && mModeGroup)
+    const bool showSelected = !mSelectedAlias.isEmpty() &&
+            (aliasInCurrentMode(mSelectedAlias) || aliasIsUnknown(mSelectedAlias));
+    if (showSelected)
     {
-        const QAbstractButton *btn = mModeGroup->checkedButton();
-        if (btn && !btn->icon().isNull())
-            mPreviewIcon->setPixmap(btn->icon().pixmap(72, 24));
+        const QIcon icon = iconForAlias(mSelectedAlias);
+        if (!icon.isNull())
+            mPreviewIcon->setPixmap(icon.pixmap(QSize(72, 24)));
+        else
+            mPreviewIcon->clear();
+        mPreviewAlias->setText(tr("Selected: %1").arg(mSelectedAlias));
+        return;
     }
+
+    mPreviewIcon->clear();
+    mPreviewAlias->setText(tr("Mode: %1 — click a type or press 1..8").arg(mCurrentModeId));
 }
 
 QString SCgTypeSelectionDialog::getChosenType() const

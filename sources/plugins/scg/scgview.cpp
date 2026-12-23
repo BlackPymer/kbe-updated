@@ -706,7 +706,7 @@ void SCgView::showTypeDialog()
     if (!context)
         return;
 
-    SCgTypeSelectionDialog typeDialog(context->type());
+    SCgTypeSelectionDialog typeDialog(context->type(), context->typeAlias());
 
     if (typeDialog.exec() == QDialog::Accepted)
         changeType(typeDialog.getChosenType());

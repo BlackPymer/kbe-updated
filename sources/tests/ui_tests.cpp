@@ -21,6 +21,7 @@
 #include "scs/scspanel.h"
 #include "scs/scsconverter.h"
 #include "scgconfig.h"
+#include "scgtypedialog.h"
 
 #include <QApplication>
 #include <QDialog>
@@ -30,6 +31,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
+#include <QPushButton>
 #include <QPlainTextEdit>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -838,6 +841,60 @@ static void testRemoteCursorAnimation()
     window.close();
 }
 
+static void testTypePickerPreselectsCurrentType()
+{
+    {
+        SCgTypeSelectionDialog dialog(SCgNode::Type,
+                                      QStringLiteral("node/const/perm/group"));
+        QPushButton *selected = 0;
+        for (QPushButton *button : dialog.findChildren<QPushButton*>())
+        {
+            if (button->property("typeAlias").toString() ==
+                QStringLiteral("node/const/perm/group"))
+                selected = button;
+        }
+        CHECK(selected != 0, "current node type button must exist");
+        CHECK(selected && selected->isChecked(),
+              "current node type must be preselected in the picker");
+        CHECK(dialog.findChild<QLabel*>() != 0, "picker must expose preview");
+        if (qEnvironmentVariableIsSet("KBE_PICKER_SHOT"))
+        {
+            dialog.show();
+            QTest::qWait(80);
+            dialog.grab().save(qEnvironmentVariable("KBE_PICKER_SHOT"));
+        }
+    }
+
+    {
+        // Legacy 3-part aliases are normalised to the canonical 4-part type.
+        SCgTypeSelectionDialog dialog(SCgNode::Type,
+                                      QStringLiteral("node/var/group"));
+        QPushButton *selected = 0;
+        for (QPushButton *button : dialog.findChildren<QPushButton*>())
+        {
+            if (button->property("typeAlias").toString() ==
+                QStringLiteral("node/var/perm/group"))
+                selected = button;
+        }
+        CHECK(selected != 0 && selected->isChecked(),
+              "legacy node alias must preselect its canonical type");
+    }
+
+    {
+        SCgTypeSelectionDialog dialog(SCgPair::Type,
+                                      QStringLiteral("pair/const/pos/perm/orient/membership"));
+        QPushButton *selected = 0;
+        for (QPushButton *button : dialog.findChildren<QPushButton*>())
+        {
+            if (button->property("typeAlias").toString() ==
+                QStringLiteral("pair/const/pos/perm/orient/membership"))
+                selected = button;
+        }
+        CHECK(selected != 0 && selected->isChecked(),
+              "current pair type must be preselected in the picker");
+    }
+}
+
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
@@ -916,6 +973,7 @@ int main(int argc, char *argv[])
 
     window.close();
 
+    testTypePickerPreselectsCurrentType();
     testSelectedIdentifierUsesSelectedColor();
     testScsCoordinateHighlight();
     testScsArrowCoordinateHighlight();
