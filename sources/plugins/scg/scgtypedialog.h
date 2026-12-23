@@ -6,9 +6,12 @@
 
 #pragma once
 
+#include <QColor>
 #include <QDialog>
+#include <QIcon>
 #include <QMap>
 #include <QPair>
+#include <QPixmap>
 
 class QButtonGroup;
 class QGridLayout;
@@ -62,6 +65,10 @@ private:
     QString normalizeCurrentAlias(const QString &alias) const;
     QString canonicalNodeAlias(const QString &alias) const;
     bool hasAlias(const QString &alias) const;
+    bool isDarkTheme() const;
+    QPixmap invertPixmap(const QPixmap &source) const;
+    QIcon themedIcon(const QIcon &source, const QSize &size) const;
+    QSize typeIconSize() const;
     bool aliasInCurrentMode(const QString &alias) const;
     bool aliasIsUnknown(const QString &alias) const;
     QIcon iconForAlias(const QString &alias) const;

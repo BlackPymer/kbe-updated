@@ -16,7 +16,9 @@
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QLabel>
+#include <QPalette>
 #include <QPushButton>
 #include <QShortcut>
 #include <QVBoxLayout>
@@ -204,7 +206,8 @@ void SCgTypeSelectionDialog::addModeButton(const ModeDef &mode, QWidget *parent,
     btn->setStyleSheet(QStringLiteral(
         "QPushButton { text-align: left; padding: 4px 8px; }"
         "QPushButton:checked { border: 1px solid #4a90d9; background: #eaf2ff; color: #111827; }"
-        "QPushButton:checked:hover { border-color: #4a90d9; background: #dbe9ff; color: #111827; }"));
+        "QPushButton:checked:hover { border-color: #4a90d9; background: #dbe9ff; color: #111827; }"
+        "QPushButton:focus { border: 1px solid #4a90d9; }"));
 
     // Use a representative original icon for the mode (general node / orient pair / contour).
     SCgAlphabet &alphabet = SCgAlphabet::getInstance();
@@ -241,6 +244,7 @@ void SCgTypeSelectionDialog::addModeButton(const ModeDef &mode, QWidget *parent,
             btn->setIcon(types.value(key));
     }
 
+    btn->setIcon(themedIcon(btn->icon(), QSize(48, 20)));
     btn->setIconSize(QSize(48, 20));
 
     QHBoxLayout *layout = qobject_cast<QHBoxLayout*>(parent->layout());
@@ -382,16 +386,19 @@ void SCgTypeSelectionDialog::displayTypes()
                 button->setProperty("typeAlias", entry.first);
                 button->setCheckable(true);
                 button->setChecked(entry.first == mSelectedAlias);
-                button->setIconSize(QSize(72, 24));
+                button->setIcon(themedIcon(entry.second, typeIconSize()));
+                button->setIconSize(typeIconSize());
                 button->setToolTip(key.isEmpty() ? entry.first
                                                  : QStringLiteral("%1  (%2)").arg(key, entry.first));
                 button->setMinimumHeight(32);
                 button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
                 button->setStyleSheet(QStringLiteral(
-                    "QPushButton { text-align: left; padding: 5px 8px; }"
-                    "QPushButton:checked, QPushButton:focus, QPushButton:checked:hover,"
-                    " QPushButton:focus:hover { border: 1px solid #4a90d9;"
-                    " background: #eaf2ff; color: #111827; }"));
+                    "QPushButton { text-align: left; padding: 5px 8px; min-width: 132px; }"
+                    "QPushButton:checked { border: 1px solid #4a90d9;"
+                    " background: #eaf2ff; color: #111827; }"
+                    "QPushButton:checked:hover { border-color: #4a90d9;"
+                    " background: #dbe9ff; color: #111827; }"
+                    "QPushButton:focus { border: 1px solid #4a90d9; }"));
                 connect(button, SIGNAL(clicked(bool)), this, SLOT(onChooseType()));
                 mUnknownLayout->insertWidget(pos++, button, 1);
                 mUnknownButtons.append(button);
@@ -457,19 +464,24 @@ QPushButton *SCgTypeSelectionDialog::addTypeButton(const QIcon& icon, const QStr
                                                    int hotkey, QGridLayout *layout,
                                                    int row, int col, bool selected)
 {
-    QPushButton *button = new QPushButton(icon, QStringLiteral("%1  %2").arg(QString::number(hotkey), label), mGridHost);
+    const QSize iconSize = typeIconSize();
+    QPushButton *button = new QPushButton(themedIcon(icon, iconSize),
+                                          QStringLiteral("%1  %2").arg(QString::number(hotkey), label),
+                                          mGridHost);
     button->setProperty("typeAlias", alias);
     button->setCheckable(true);
     button->setChecked(selected);
-    button->setIconSize(mObjectType == SCgContour::Type ? QSize(90, 24) : QSize(72, 24));
+    button->setIconSize(iconSize);
     button->setToolTip(QStringLiteral("%1  (%2)").arg(QString::number(hotkey), alias));
     button->setMinimumHeight(38);
     button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     button->setStyleSheet(QStringLiteral(
-        "QPushButton { text-align: left; padding: 6px 8px; }"
-        "QPushButton:checked, QPushButton:focus, QPushButton:checked:hover,"
-        " QPushButton:focus:hover { border: 1px solid #4a90d9;"
-        " background: #eef5ff; color: #111827; }"));
+        "QPushButton { text-align: left; padding: 6px 8px; min-width: 132px; }"
+        "QPushButton:checked { border: 1px solid #4a90d9;"
+        " background: #eef5ff; color: #111827; }"
+        "QPushButton:checked:hover { border-color: #4a90d9;"
+        " background: #e1ecff; color: #111827; }"
+        "QPushButton:focus { border: 1px solid #4a90d9; }"));
     connect(button, SIGNAL(clicked(bool)), this, SLOT(onChooseType()));
     layout->addWidget(button, row, col);
 
@@ -597,6 +609,61 @@ bool SCgTypeSelectionDialog::hasAlias(const QString &alias) const
     return false;
 }
 
+bool SCgTypeSelectionDialog::isDarkTheme() const
+{
+    return palette().color(QPalette::Window).lightness() < 128;
+}
+
+QPixmap SCgTypeSelectionDialog::invertPixmap(const QPixmap &source) const
+{
+    if (source.isNull())
+        return source;
+
+    QImage image = source.toImage().convertToFormat(QImage::Format_ARGB32);
+    for (int y = 0; y < image.height(); ++y)
+    {
+        QRgb *line = reinterpret_cast<QRgb*>(image.scanLine(y));
+        for (int x = 0; x < image.width(); ++x)
+        {
+            const QRgb pixel = line[x];
+            line[x] = qRgba(255 - qRed(pixel), 255 - qGreen(pixel),
+                            255 - qBlue(pixel), qAlpha(pixel));
+        }
+    }
+    return QPixmap::fromImage(image);
+}
+
+QIcon SCgTypeSelectionDialog::themedIcon(const QIcon &source, const QSize &size) const
+{
+    if (source.isNull() || !isDarkTheme())
+        return source;
+
+    // Unchecked buttons in the dark theme have a dark background: invert the
+    // original black-on-white glyph so its strokes become light.  Checked
+    // buttons use the light accent background and keep the original glyph.
+    const QPixmap offPixmap = invertPixmap(source.pixmap(size));
+    const QPixmap onPixmap = source.pixmap(size);
+
+    QIcon result;
+    for (int mode = QIcon::Normal; mode <= QIcon::Selected; ++mode)
+    {
+        for (int state = QIcon::On; state <= QIcon::Off; ++state)
+        {
+            result.addPixmap(state == QIcon::On ? onPixmap : offPixmap,
+                             static_cast<QIcon::Mode>(mode),
+                             static_cast<QIcon::State>(state));
+        }
+    }
+    return result;
+}
+
+QSize SCgTypeSelectionDialog::typeIconSize() const
+{
+    if (mObjectType == SCgNode::Type)
+        return QSize(24, 24);
+    return QSize(72, 24);
+}
+
 bool SCgTypeSelectionDialog::aliasInCurrentMode(const QString &alias) const
 {
     if (alias.isEmpty())
@@ -722,9 +789,16 @@ void SCgTypeSelectionDialog::updatePreview()
     {
         const QIcon icon = iconForAlias(mSelectedAlias);
         if (!icon.isNull())
-            mPreviewIcon->setPixmap(icon.pixmap(QSize(72, 24)));
+        {
+            QPixmap pixmap = icon.pixmap(typeIconSize());
+            if (isDarkTheme())
+                pixmap = invertPixmap(pixmap);
+            mPreviewIcon->setPixmap(pixmap);
+        }
         else
+        {
             mPreviewIcon->clear();
+        }
         mPreviewAlias->setText(tr("Selected: %1").arg(mSelectedAlias));
         return;
     }
