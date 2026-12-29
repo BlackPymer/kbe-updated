@@ -521,10 +521,7 @@ SCgBaseCommand* SCgScene::changeIdtfCommand(SCgObject *object, const QString &id
         if (object->type() == SCgNode::Type && splittedAlias.size() > 2)
         {
             int structIndex = 2;
-            if (splittedAlias.size() > 3 &&
-                (splittedAlias.at(2) == "perm" ||
-                 splittedAlias.at(2) == "temp" ||
-                 splittedAlias.at(2) == "any"))
+            if (splittedAlias.size() > 3)
                 structIndex = 3;
 
             // role relation

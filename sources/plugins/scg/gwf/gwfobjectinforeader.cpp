@@ -79,9 +79,9 @@ QString GwfObjectInfoReader::normalizeTypeAlias(const QString &type, int objectT
 
         QString permanency = "perm";
         QString structural = "general";
-        if (parts.size() >= 4 && allowed(parts.at(2), permTypes))
+        if (parts.size() >= 4)
         {
-            permanency = parts.at(2);
+            permanency = allowed(parts.at(2), permTypes) ? parts.at(2) : "-";
             structural = parts.at(3);
         }
         else if (parts.size() >= 3)

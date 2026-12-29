@@ -377,6 +377,13 @@ static void testFullTypeAlphabet()
     CHECK(unknownTypes.contains("node/-/-/not_define"),
           "constancy-unknown node must be selectable");
 
+    CHECK(Scs::Converter::typeAliasToKeynode("node/-/-/not_define") ==
+          "sc_node_not_define",
+          "not_define node must map to sc_node_not_define");
+    CHECK(Scs::Converter::keynodeToTypeAlias("sc_node_not_define") ==
+          "node/-/-/not_define",
+          "sc_node_not_define must map back to node/-/-/not_define");
+
     alphabet.getPairTypes(SCgAlphabet::ConstUnknown, unknownTypes);
     CHECK(unknownTypes.contains("pair/-/-/-/orient") &&
           unknownTypes.contains("pair/-/-/-/noorient"),
@@ -1506,6 +1513,59 @@ static void testScsApplyAfterUndoDeleteDoesNotDoubleDelete()
           "SCS apply must leave only the document node after clearing undo history");
 }
 
+static void testNotDefinedNodeVisibleAndRoundTrips()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+    SCgNode *node = scene.createSCgNode(QPointF(0, 0));
+    node->setIdtfValue("undefined_kind");
+    node->setTypeAlias("node/-/-/not_define");
+    CHECK(node->structType() == SCgAlphabet::StructType_NotDefine,
+          "node/-/-/not_define must parse as a Not defined node");
+
+    // Render the node alone on a white image and ensure it draws visible pixels.
+    scene.setDrawGrid(false);
+    const QRectF source(-40, -40, 80, 80);
+    scene.setSceneRect(source);
+    QImage image(80, 80, QImage::Format_ARGB32);
+    image.fill(Qt::white);
+    QPainter painter(&image);
+    scene.render(&painter, QRectF(0, 0, 80, 80), source);
+    painter.end();
+    int visiblePixels = 0;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (qGray(image.pixel(x, y)) < 220)
+                ++visiblePixels;
+    CHECK(visiblePixels > 0, "Not defined node must be visible when rendered");
+
+    QTemporaryDir dir;
+    CHECK(dir.isValid(), "temporary directory must be available");
+    const QString file = dir.filePath("not_defined.gwf");
+    GWFFileWriter writer;
+    CHECK(writer.save(file, &scene), "GWF with Not defined node must save");
+
+    QUndoStack undo2;
+    SCgScene loadedScene(&undo2);
+    GWFFileLoader loader;
+    CHECK(loader.load(file, &loadedScene), "GWF with Not defined node must load");
+    bool found = false;
+    for (QGraphicsItem *item : loadedScene.items())
+    {
+        if (item->type() != SCgNode::Type)
+            continue;
+        SCgNode *loaded = static_cast<SCgNode*>(item);
+        if (loaded->idtfValue() != "undefined_kind")
+            continue;
+        found = true;
+        CHECK(loaded->typeAlias() == "node/-/-/not_define",
+              "GWF must preserve node/-/-/not_define");
+        CHECK(loaded->structType() == SCgAlphabet::StructType_NotDefine,
+              "loaded Not defined node must keep its structure type");
+    }
+    CHECK(found, "GWF must keep the Not defined node");
+}
+
 static void testUndoRedoDoesNotDoubleDelete()
 {
     QUndoStack undo;
@@ -1556,6 +1616,7 @@ int main(int argc, char *argv[])
     testScsPreservesDuplicateAndSpecialNodes();
     testDeleteUndoDeleteClearDoesNotCrash();
     testScsApplyAfterUndoDeleteDoesNotDoubleDelete();
+    testNotDefinedNodeVisibleAndRoundTrips();
     testUndoRedoDoesNotDoubleDelete();
 
     if (failures == 0)

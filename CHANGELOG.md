@@ -1,5 +1,27 @@
 # Changelog — KBE Studio fork
 
+## 0.7.4 — stable macOS release and Not defined nodes
+
+### Fixed
+
+* `node/-/-/not_define` is parsed as a four-part alias again (the permanent
+  field is `-`, not `perm`), so Not defined vertices are painted and remain
+  visible in light and dark themes, survive GWF save/load and round-trip
+  through SCS (`sc_node_not_define`).
+* Fixed a use-after-free/double-delete crash when applying SCS edits after a
+  delete was undone (clearing the graph undo history could destroy objects
+  already removed by the SCS converter).
+* Temporary pair/contour dialogs keep readable labels; type picker icons and
+  labels follow light/dark themes.
+
+### macOS
+
+* Both `macos-arm64` and `macos-x86_64` archives are built and smoke-tested in
+  CI again; the arm64 job now uses the current macOS runner image with a
+  matching Qt 5 bottle.
+* The packaged `.app` verifies its architecture and bundled dependencies, and
+  the in-app/CLI updater replaces the app bundle safely.
+
 ## 0.7.3 — full SCg type alphabet
 
 ### Added

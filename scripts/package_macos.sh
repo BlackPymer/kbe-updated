@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
-VERSION="0.7.3"
+VERSION="0.7.4"
 ARCH="${MACOS_ARCH:-$(uname -m)}"
 case "$ARCH" in
     arm64|aarch64) ARCH="arm64" ;;
@@ -229,6 +229,15 @@ SCS + SCG:
 MCP для агентов: tools/kbe_mcp.py, документация в docs/MCP.md.
 SCS-плагин в macOS-сборку не включён (нужен ANTLR3 C runtime); SCg работает.
 EOF
+
+# Verify that the bundle contains the architecture requested by the CI matrix.
+for binary in "$APP/Contents/MacOS/kbe" "$APP/Contents/MacOS/plugins/scg.dylib"; do
+    if ! lipo -archs "$binary" | tr ' ' '\n' | grep -qx "$ARCH"; then
+        echo "macOS bundle (${ARCH}) contains a wrong architecture in $binary:" >&2
+        lipo -archs "$binary" >&2 || true
+        exit 1
+    fi
+done
 
 # Ad-hoc signature: keeps Gatekeeper from calling the bundle "damaged" while
 # still not claiming a Developer ID identity.

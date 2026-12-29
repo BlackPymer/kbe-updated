@@ -77,8 +77,9 @@ void SCgNode::updateType()
     // while the older editor used node/const/struct.  Support both layouts.
     int structIndex = 2;
     const QString permanency = part(2, "");
-    if (sl.size() > 3 &&
-        (permanency == "perm" || permanency == "temp" || permanency == "any"))
+    // Canonical four-part aliases include node/-/-/not_define, where the
+    // permanency field is "-" rather than perm/temp/any.
+    if (sl.size() > 3)
         structIndex = 3;
 
     mStructType = SCgAlphabet::getInstance().aliasToStructCode(part(structIndex, "general"));

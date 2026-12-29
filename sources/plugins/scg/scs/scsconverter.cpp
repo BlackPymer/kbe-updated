@@ -401,12 +401,9 @@ int nodeTypeKindIndex(const QStringList &parts)
 {
     if (parts.size() < 3 || parts.at(0) != QLatin1String("node"))
         return -1;
-    int index = 2;
-    if (parts.size() > 3 &&
-        (parts.at(2) == QLatin1String("perm") ||
-         parts.at(2) == QLatin1String("temp") ||
-         parts.at(2) == QLatin1String("any")))
-        index = 3;
+    // Canonical aliases have four parts (node/const/perm/general and
+    // node/-/-/not_define); legacy aliases have three (node/const/general).
+    const int index = parts.size() > 3 ? 3 : 2;
     return index < parts.size() ? index : -1;
 }
 
@@ -439,10 +436,7 @@ QString typeToKeynode(const QString &alias)
     QString constancy = parts.at(1);
     QString permanency = QStringLiteral("perm");
     QString structural = parts.at(2);
-    if (parts.size() >= 4 &&
-        (parts.at(2) == QLatin1String("perm") ||
-         parts.at(2) == QLatin1String("temp") ||
-         parts.at(2) == QLatin1String("any")))
+    if (parts.size() >= 4)
     {
         permanency = parts.at(2);
         structural = parts.at(3);

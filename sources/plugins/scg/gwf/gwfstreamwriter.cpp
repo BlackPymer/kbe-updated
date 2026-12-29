@@ -56,9 +56,9 @@ QString canonicalGwfType(const SCgObject *object)
                 ? parts.at(1) : QStringLiteral("const");
         QString permanency = QStringLiteral("perm");
         QString structural = QStringLiteral("general");
-        if (parts.size() >= 4 && allowed(parts.at(2), permTypes))
+        if (parts.size() >= 4)
         {
-            permanency = parts.at(2);
+            permanency = allowed(parts.at(2), permTypes) ? parts.at(2) : QStringLiteral("-");
             structural = parts.at(3);
         }
         else if (parts.size() >= 3)
