@@ -428,7 +428,7 @@ jobs:
         include:
           - runner: xcode-27
             arch: arm64
-          - runner: macos-15-intel
+          - runner: macos-26-intel
             arch: x86_64
 
     steps:
