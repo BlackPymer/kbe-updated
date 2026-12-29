@@ -533,8 +533,13 @@ jobs:
           codesign --verify --deep --strict "$app"
           while IFS= read -r binary; do
               if file "$binary" | grep -q 'Mach-O'; then
-                  if otool -L "$binary" | tail -n +2 | grep -E '/opt/homebrew|/usr/local'; then
-                      echo "absolute Homebrew dependency in $binary" >&2
+                  own="$(otool -D "$binary" 2>/dev/null | sed -n '2p' || true)"
+                  bad="$(otool -L "$binary" | tail -n +2 | \
+                      { if [ -n "$own" ]; then grep -v -F "$own"; else cat; fi; } | \
+                      grep -E '/opt/homebrew|/usr/local' || true)"
+                  if [ -n "$bad" ]; then
+                      echo "absolute Homebrew dependency in $binary:" >&2
+                      printf '%s\n' "$bad" >&2
                       exit 1
                   fi
               fi
