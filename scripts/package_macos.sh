@@ -28,10 +28,12 @@ if [ ! -f "$PLUGIN" ]; then
 fi
 
 QTDIR="${QTDIR:-$(brew --prefix qt@5 2>/dev/null || true)}"
-if [ -z "$QTDIR" ] || [ ! -x "$QTDIR/bin/macdeployqt" ]; then
-    echo "macdeployqt not found. Set QTDIR to the Qt 5 prefix." >&2
+MACDEPLOYQT="${MACDEPLOYQT:-$QTDIR/bin/macdeployqt}"
+if [ -z "$QTDIR" ] || [ ! -x "$MACDEPLOYQT" ]; then
+    echo "macdeployqt not found. Set QTDIR to the Qt 5 prefix (or MACDEPLOYQT)." >&2
     exit 1
 fi
+KBE_BREW_PREFIX="${KBE_BREW_PREFIX:-$(brew --prefix 2>/dev/null || true)}"
 
 rm -rf "$DIST"
 mkdir -p "$DIST/docs" "$DIST/tools" "$DIST/example/ru/space"
@@ -41,7 +43,7 @@ mkdir -p "$APP/Contents/MacOS/plugins"
 cp "$PLUGIN" "$APP/Contents/MacOS/plugins/scg.dylib"
 
 # Bundle Qt frameworks and plugins, including the dependencies of scg.dylib.
-"$QTDIR/bin/macdeployqt" "$APP" -always-overwrite \
+"$MACDEPLOYQT" "$APP" -always-overwrite \
     -executable="$APP/Contents/MacOS/plugins/scg.dylib"
 
 # macdeployqt only deploys the Cocoa platform by default.  Keep the offscreen
@@ -102,7 +104,7 @@ done
 # missing Homebrew library into Contents/Frameworks, recursively.
 find_homebrew_lib() {
     local base="$1" dir
-    for dir in "$QTDIR/lib" "$(brew --prefix)/lib" /opt/homebrew/lib /usr/local/lib \
+    for dir in "$QTDIR/lib" "$KBE_BREW_PREFIX/lib" /opt/homebrew/lib /usr/local/lib \
                /opt/homebrew/opt/*/lib /usr/local/opt/*/lib \
                /opt/homebrew/Cellar/*/*/lib /usr/local/Cellar/*/*/lib; do
         if [ -f "$dir/$base" ]; then

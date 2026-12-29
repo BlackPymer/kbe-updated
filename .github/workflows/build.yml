@@ -421,42 +421,27 @@ jobs:
 
   macos:
     name: macOS ${{ matrix.arch }} (Qt 5.15)
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: xcode-27
-            arch: arm64
-          - runner: macos-26-intel
-            arch: x86_64
+          - arch: arm64
+          - arch: x86_64
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Qt 5 and Ninja (arm64)
-        if: matrix.arch == 'arm64'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_ANALYTICS: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-          HOMEBREW_NO_ENV_HINTS: "1"
-          HOMEBREW_CURL_RETRIES: "3"
-        run: |
-          set -euo pipefail
-          brew install --force-bottle qt@5 ninja
-          echo "QTDIR=$(brew --prefix qt@5)" >> "$GITHUB_ENV"
-          echo "$(brew --prefix qt@5)/bin" >> "$GITHUB_PATH"
-
-      - name: Install Qt 5 and Ninja (x86_64)
-        if: matrix.arch == 'x86_64'
+      - name: Install host Qt 5 (x86_64) and Ninja
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/aqt-venv"
           "$RUNNER_TEMP/aqt-venv/bin/pip" install --quiet aqtinstall
           "$RUNNER_TEMP/aqt-venv/bin/aqt" install-qt mac desktop 5.15.2 clang_64 \
               --outputdir "$HOME/Qt"
+          echo "HOST_QTDIR=$HOME/Qt/5.15.2/clang_64" >> "$GITHUB_ENV"
           echo "QTDIR=$HOME/Qt/5.15.2/clang_64" >> "$GITHUB_ENV"
           echo "$HOME/Qt/5.15.2/clang_64/bin" >> "$GITHUB_PATH"
           if ! command -v ninja >/dev/null 2>&1; then
@@ -464,27 +449,100 @@ jobs:
                 brew install --force-bottle ninja
           fi
 
-      - name: Configure
+      - name: Prepare arm64 Homebrew prefix
+        if: matrix.arch == 'arm64'
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /opt/homebrew
+          sudo chown -R "$USER" /opt/homebrew
+
+      - name: Cache arm64 Qt bottles
+        if: matrix.arch == 'arm64'
+        uses: actions/cache@v4
+        with:
+          path: /opt/homebrew
+          key: kbe-arm64-qt5-5.15.19-v1
+
+      - name: Bootstrap arm64 Qt 5 bottles
+        if: matrix.arch == 'arm64'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 -u scripts/bootstrap_macos_arm64_qt.py --host-tools-dir "$HOST_QTDIR/bin"
+
+      - name: Configure (x86_64)
+        if: matrix.arch == 'x86_64'
         run: |
           cmake -S sources -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$QTDIR" \
+            -DCMAKE_PREFIX_PATH="$HOST_QTDIR" \
             -DKBE_BUILD_SCS=OFF \
             -DKBE_BUILD_TESTS=ON
 
+      - name: Configure (arm64 cross)
+        if: matrix.arch == 'arm64'
+        timeout-minutes: 5
+        run: |
+          cmake -S sources -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt@5 \
+            -DKBE_BUILD_SCS=OFF \
+            -DKBE_BUILD_TESTS=OFF
+
       - name: Build
+        timeout-minutes: 15
         run: cmake --build build --parallel "$(sysctl -n hw.ncpu)"
 
       - name: Test
+        if: matrix.arch == 'x86_64'
         working-directory: build
         run: ctest --output-on-failure
 
       - name: Package macOS app
         env:
           MACOS_ARCH: ${{ matrix.arch }}
-        run: ./scripts/package_macos.sh
+        run: |
+          set -euo pipefail
+          if [ "$MACOS_ARCH" = "arm64" ]; then
+              export QTDIR=/opt/homebrew/opt/qt@5
+              export KBE_BREW_PREFIX=/opt/homebrew
+              export MACDEPLOYQT="$HOST_QTDIR/bin/macdeployqt"
+              # Host macdeployqt loads its own x86_64 Qt runtime, but uses
+              # qt.conf for QLibraryInfo (target frameworks and plugins).
+              cat > "$HOST_QTDIR/bin/qt.conf" <<EOF
+          [Paths]
+          Prefix=/opt/homebrew/opt/qt@5
+          Plugins=/opt/homebrew/opt/qt@5/plugins
+          Libraries=/opt/homebrew/opt/qt@5/lib
+          EOF
+          else
+              export QTDIR="$HOST_QTDIR"
+          fi
+          ./scripts/package_macos.sh
+
+      - name: Verify arm64 bundle
+        if: matrix.arch == 'arm64'
+        run: |
+          set -euo pipefail
+          app="$(find dist -maxdepth 2 -type d -name 'KBE Studio.app' | head -1)"
+          test -n "$app"
+          [ "$(lipo -archs "$app/Contents/MacOS/kbe")" = "arm64" ]
+          [ "$(lipo -archs "$app/Contents/MacOS/plugins/scg.dylib")" = "arm64" ]
+          codesign --verify --deep --strict "$app"
+          while IFS= read -r binary; do
+              if file "$binary" | grep -q 'Mach-O'; then
+                  if otool -L "$binary" | tail -n +2 | grep -E '/opt/homebrew|/usr/local'; then
+                      echo "absolute Homebrew dependency in $binary" >&2
+                      exit 1
+                  fi
+              fi
+          done < <(find "$app" -type f)
+          echo "arm64 bundle OK"
 
       - name: Smoke test packaged macOS app
+        if: matrix.arch == 'x86_64'
         run: |
           set -euo pipefail
           app="$(find dist -maxdepth 2 -type d -name 'KBE Studio.app' | head -1)"
