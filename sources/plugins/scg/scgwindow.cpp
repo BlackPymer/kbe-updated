@@ -902,12 +902,15 @@ void SCgWindow::onScsTextEdited(const QString &text)
     }
 
     mUpdatingScs = true;
+    // Discard the graph undo history before apply() detaches/deletes scene
+    // objects, so old delete commands cannot reference objects the converter
+    // removes as stale.
+    mUndoStack->clear();
     QString error;
     const QHash<QString, QString> tokenMap =
             Scs::Converter::tokenIdtfMap(mScene, mScsLabelTokens);
     const bool applied = Scs::Converter::apply(mScene, document, &error,
                                                tokenMap.isEmpty() ? 0 : &tokenMap);
-    mUndoStack->clear();
     mUpdatingScs = false;
 
     if (!applied)
@@ -947,12 +950,12 @@ bool SCgWindow::loadScsSidecar(const QString &scsPath, bool applyToGraph)
         }
 
         mUpdatingScs = true;
+        mUndoStack->clear();
         QString error;
         const QHash<QString, QString> tokenMap =
                 Scs::Converter::tokenIdtfMap(mScene, mScsLabelTokens);
         const bool applied = Scs::Converter::apply(mScene, document, &error,
                                                    tokenMap.isEmpty() ? 0 : &tokenMap);
-        mUndoStack->clear();
         mUpdatingScs = false;
         if (!applied)
         {

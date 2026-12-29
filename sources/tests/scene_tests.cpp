@@ -1453,6 +1453,59 @@ static void testScsPreservesDuplicateAndSpecialNodes()
     CHECK(contentCount == 2, "fresh import must keep content of anonymous nodes");
 }
 
+static void testDeleteUndoDeleteClearDoesNotCrash()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+    SCgNode *node = scene.createSCgNode(QPointF(0, 0));
+    node->setIdtfValue("temp");
+    node->setSelected(true);
+    scene.deleteSelObjectsCommand();
+    undo.undo();
+    for (QGraphicsItem *item : scene.items())
+        if (item->type() == SCgNode::Type)
+            item->setSelected(true);
+    scene.deleteSelObjectsCommand();
+    undo.clear();
+    int nodes = 0;
+    for (QGraphicsItem *item : scene.items())
+        if (item->type() == SCgNode::Type)
+            ++nodes;
+    CHECK(nodes == 0, "deleted node must stay removed after clearing undo stack");
+}
+
+static void testScsApplyAfterUndoDeleteDoesNotDoubleDelete()
+{
+    QUndoStack undo;
+    SCgScene scene(&undo);
+    SCgNode *oldNode = scene.createSCgNode(QPointF(0, 0));
+    oldNode->setIdtfValue("old");
+    oldNode->setSelected(true);
+    scene.deleteSelObjectsCommand();
+    undo.undo();
+    CHECK(!oldNode->isDead(), "undo must restore the deleted node");
+
+    QString error;
+    const Scs::Document document = Scs::Converter::parse(
+                QStringLiteral("kept <- sc_node;;"));
+    CHECK(Scs::Converter::apply(&scene, document, &error),
+          qPrintable(QString("SCS apply after undo failed: %1").arg(error)));
+    undo.clear();
+
+    int nodes = 0;
+    bool foundKept = false;
+    for (QGraphicsItem *item : scene.items())
+    {
+        if (item->type() != SCgNode::Type)
+            continue;
+        ++nodes;
+        if (static_cast<SCgNode*>(item)->idtfValue() == QStringLiteral("kept"))
+            foundKept = true;
+    }
+    CHECK(nodes == 1 && foundKept,
+          "SCS apply must leave only the document node after clearing undo history");
+}
+
 static void testUndoRedoDoesNotDoubleDelete()
 {
     QUndoStack undo;
@@ -1501,6 +1554,8 @@ int main(int argc, char *argv[])
     testGwfRoundTripKeepsUid();
     testSerializationChainedPairs();
     testScsPreservesDuplicateAndSpecialNodes();
+    testDeleteUndoDeleteClearDoesNotCrash();
+    testScsApplyAfterUndoDeleteDoesNotDoubleDelete();
     testUndoRedoDoesNotDoubleDelete();
 
     if (failures == 0)

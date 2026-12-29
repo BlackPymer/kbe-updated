@@ -7,6 +7,8 @@
 #include "scgcommandobjectdelete.h"
 #include "scgobject.h"
 
+#include <QSet>
+
 SCgCommandObjectDelete::SCgCommandObjectDelete(SCgScene *scene,
                                                SCgObject *object,
                                                QUndoCommand *parent)
@@ -21,9 +23,17 @@ SCgCommandObjectDelete::~SCgCommandObjectDelete()
     // owned by anybody anymore.  Objects returned to the scene are owned by
     // the scene and must not be deleted here.
     const auto objects = mDelList;
+    QSet<SCgObject*> destroyed;
     for (SCgObject *object : objects)
-        if (object && !object->scene())
+    {
+        if (!object || destroyed.contains(object))
+            continue;
+        if (!object->scene())
+        {
+            destroyed.insert(object);
             delete object;
+        }
+    }
 }
 
 void SCgCommandObjectDelete::redo()
@@ -47,11 +57,14 @@ void SCgCommandObjectDelete::redo()
 
         mParents[object] = parent;
 
-        if(object->scene() == mScene)
-        {
+        // Always detach from a parent item (for example a contour), even if
+        // the item's scene was already cleared.  Otherwise deleting the
+        // parent later would delete the child as a QGraphicsItem child and
+        // the command destructor would try to delete the same object again.
+        if (parent)
             object->setParentItem(0);
+        if (object->scene() == mScene)
             mScene->removeItem(object);
-        }
     }
 
     SCgBaseCommand::redo();
@@ -79,4 +92,11 @@ void SCgCommandObjectDelete::undo()
     for (SCgObject *object : mDelList)
         if (object && !object->isDead())
             object->positionChanged();
+
+    // The objects are back in the scene, which owns them again.  Forget the
+    // detached-object list so a later delete command (or SCS re-apply) can
+    // safely remove the same object without this command double-deleting it
+    // when the undo stack is cleared.  redo() rebuilds both lists.
+    mDelList.clear();
+    mParents.clear();
 }

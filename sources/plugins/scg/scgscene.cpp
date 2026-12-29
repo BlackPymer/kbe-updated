@@ -468,11 +468,15 @@ SCgBaseCommand* SCgScene::deleteSelObjectsCommand(SCgBaseCommand* parentCmd, boo
 
     if (!addToStack)
     {
+        // Execute every command first, then destroy them.  Destroying a
+        // command also destroys the detached objects it owns; doing that
+        // between redo() calls could leave a later command pointing at an
+        // object already freed when several selected objects cascade (for
+        // example nested contours).
         for (SCgBaseCommand *command : commands)
-        {
             command->redo();
+        for (SCgBaseCommand *command : commands)
             delete command;
-        }
         return 0;
     }
 
