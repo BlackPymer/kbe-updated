@@ -312,9 +312,8 @@ private slots:
     void regenerateScsFromGraph();
     //! Toggle the SCS panel from the toolbar action.
     void onToggleScsPanel(bool visible);
-    //! Load/save the paired .scs file.
+    //! Load the paired .scs file.
     bool loadScsSidecar(const QString &scsPath, bool applyToGraph);
-    bool saveScsSidecar(const QString &scsPath);
 
     /*!
      *Provides handling Cut menu event.

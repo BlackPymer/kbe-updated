@@ -333,32 +333,38 @@ class KbeClient:
     def delete_object(self, uid: str) -> dict[str, Any]:
         def operation(state: dict[str, Any]) -> dict[str, Any]:
             objects = self.objects(state)
+            # A pair may itself be an endpoint. Follow the reverse edges
+            # once, independent of snapshot order, even for cyclic graphs.
+            dependents = {}
+            for obj in objects:
+                if obj.get("kind") == "pair":
+                    refs = (obj.get("begin"), obj.get("end"))
+                elif obj.get("kind") == "bus":
+                    refs = (obj.get("owner"),)
+                else:
+                    continue
+                for ref in refs:
+                    if ref and obj.get("uid"):
+                        dependents.setdefault(ref, []).append(obj["uid"])
+
+            pending = [uid]
+            deleted = set()
+            while pending:
+                current = pending.pop()
+                if current not in deleted:
+                    deleted.add(current)
+                    pending.extend(dependents.get(current, ()))
+
             removed = []
             keep = []
             for obj in objects:
-                if obj.get("uid") == uid:
-                    removed.append(uid)
+                if obj.get("uid") in deleted:
+                    removed.append(obj["uid"])
                     continue
-                if obj.get("kind") == "pair" and uid in (obj.get("begin"), obj.get("end")):
-                    removed.append(obj.get("uid"))
-                    continue
-                if obj.get("kind") == "bus" and obj.get("owner") == uid:
-                    removed.append(obj.get("uid"))
-                    continue
-                if obj.get("parent") == uid:
-                    obj.pop("parent", None)
+                if obj.get("parent") in deleted:
+                    obj.pop("parent")
                 keep.append(obj)
-
-            # A bus/nodes just removed may still be an endpoint of a pair.
-            removed_set = set(removed)
-            filtered = []
-            for obj in keep:
-                if obj.get("kind") == "pair" and (
-                        obj.get("begin") in removed_set or obj.get("end") in removed_set):
-                    removed.append(obj.get("uid"))
-                    continue
-                filtered.append(obj)
-            state["objects"] = filtered
+            state["objects"] = keep
             return {"removed": removed}
 
         return self.mutate(operation)
@@ -400,7 +406,8 @@ class KbeClient:
                 if uid in index:
                     index[uid].update(incoming)
                 else:
-                    current.append(incoming)
+                    index[uid] = dict(incoming)
+                    current.append(index[uid])
             state["objects"] = current
             return {"objects": len(current), "deleted": sorted(deleted_set)}
 

@@ -26,7 +26,7 @@ file writes both.  Opening either file opens the same project:
 editor with the SCS panel visible.  On the first save both files are written.
 
 The panel can be shown/hidden with the **SCS** toolbar button, the Edit menu,
-or `View → SCS code panel` (`Ctrl+Shift+S`).
+or `View → SCS code panel` (`Ctrl+Alt+S`).
 
 ## Real-time conversion
 

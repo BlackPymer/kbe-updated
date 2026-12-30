@@ -28,6 +28,7 @@ class GwfStreamWriter: private QXmlStreamWriter
 {
 
 public:
+    using QXmlStreamWriter::hasError;
     GwfStreamWriter();
     explicit GwfStreamWriter(QIODevice* device);
     explicit GwfStreamWriter(QByteArray* array);

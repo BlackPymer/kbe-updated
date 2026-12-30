@@ -947,7 +947,7 @@ void MainWindow::onFileSave(QWidget* window)
         if(QFile::exists(fileName))
         {
             int dPos = fileName.lastIndexOf(".") + 1;
-            QString ext = dPos > 0 ? fileName.mid(dPos) : QString();
+            QString ext = dPos > 0 ? fileName.mid(dPos).toLower() : QString();
             if (ext.isEmpty())
                 onFileSaveAs(childWindow->widget());
             else
@@ -1209,11 +1209,10 @@ bool MainWindow::windowWillBeClosed(QWidget* w)
                "void MainWindow::windowWillBeClosed(QWidget *w)",
                "There are no conversion to editor interface for a given window");
 
-    it.value()->_setObserver(0);
-
     // Automated screenshots must not block on a save prompt.
     if (qApp->property("kbe-screenshot-mode").toBool())
     {
+        it.value()->_setObserver(0);
         mWidget2EditorInterface.erase(it);
         return true;
     }
@@ -1234,12 +1233,17 @@ bool MainWindow::windowWillBeClosed(QWidget* w)
 
         if (question == QMessageBox::Yes)
         {
-            onFileSave(it.key());
+            onFileSave(w);
+            // Save As can be cancelled, and either project file can fail.
+            // Leave the tab and its observer intact in both cases.
+            if (!editor->isSaved())
+                return false;
         }
-        if(question == QMessageBox::Cancel){
+        else if (question != QMessageBox::No)
             return false;
-        }
     }
+
+    editor->_setObserver(0);
 
     // Never leave a collaboration session (or the dialog) pointing at a
     // document that is about to be destroyed.  This must happen even after
@@ -1262,7 +1266,7 @@ bool MainWindow::windowWillBeClosed(QWidget* w)
         mCollabEditor = 0;
     }
 
-    mWidget2EditorInterface.erase(it);
+    mWidget2EditorInterface.remove(w);
     return true;
 }
 
@@ -1283,11 +1287,6 @@ void MainWindow::saveLayout() const
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    if (mCollabClient)
-        mCollabClient->leave();
-    if (mCollabServer)
-        mCollabServer->stop();
-
     // close all child windows
     QList<QWidget*> widgets = mWidget2EditorInterface.keys();
     QWidget *widget = 0;
@@ -1299,6 +1298,11 @@ void MainWindow::closeEvent(QCloseEvent *event)
             return;
         }
     }
+
+    if (mCollabClient)
+        mCollabClient->leave();
+    if (mCollabServer)
+        mCollabServer->stop();
 
     saveLayout();
 }

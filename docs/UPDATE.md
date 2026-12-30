@@ -14,7 +14,7 @@ The portable archives include `tools/kbe_update.py` and a small launcher:
 | Windows | `update.cmd` |
 | macOS | `./update.command` |
 
-Both launchers pass their arguments to the Python script. The script checks
+All three launchers pass their arguments to the Python script. The script checks
 the rolling GitHub release, compares versions (for example `0.6.4` → `0.7.4`),
 downloads the matching ZIP and replaces the installation directory. There is
 no third-party update server: only GitHub releases are used.
@@ -66,12 +66,21 @@ reports progress for every downloaded chunk, including the checksum download.
 
 ## What is verified
 
-- The asset name and platform (`linux-x86_64` / `windows-x86_64`).
+- The asset name and platform (Linux, Windows and macOS), the executable layout and the platform in build-info.json when present.
 - The ZIP size reported by the GitHub API.
 - The published SHA256 checksum (`<archive>.zip.sha256`), when the release
   contains one. Use `--require-checksum` to make a missing checksum fatal.
 - Archive paths are checked to prevent extracting files outside the target
   directory.
+
+## Local ZIPs
+
+With `--from-zip FILE.zip`, the updater checks `FILE.zip.sha256` when present.
+Use `--require-checksum` to require this file. `--check` inspects the package
+in a temporary directory, returns 10 for an available update or 0 for a
+current or older build, and never swaps the installation. Use `--dry-run` to
+validate without installing. An offline install requires confirmation or
+`--yes` and allows a deliberate rollback to an older build.
 
 ## Useful options
 
@@ -97,7 +106,5 @@ By default the previous installation directory is removed after a successful
 swap. Run the updater with `--keep-backup` to keep it; if the new build fails
 to start, rename the `.backup-*` folder back to the original name.
 
-User documents and settings are not stored inside the portable folder:
-settings live in `QSettings` (registry on Windows, `~/.config` on Linux), and
-`.gwf`/`.scs` files are wherever you saved them. An update therefore does not
-touch them.
+Keep documents outside the portable folder. The entire folder is replaced.
+Settings live in `QSettings` (registry on Windows, `~/.config` on Linux).

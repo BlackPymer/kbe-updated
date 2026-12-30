@@ -257,14 +257,7 @@ SCgScsPanel::SCgScsPanel(QWidget *parent)
     mTimer = new QTimer(this);
     mTimer->setSingleShot(true);
     mTimer->setInterval(300);
-    connect(mTimer, &QTimer::timeout, this, [this]() {
-        const QString text = mEditor->toPlainText();
-        const QString meaningful = normalizedScsText(text);
-        if (meaningful == mLastMeaningfulText)
-            return;
-        mLastMeaningfulText = meaningful;
-        emit textEdited(text);
-    });
+    connect(mTimer, &QTimer::timeout, this, &SCgScsPanel::flushPendingEdit);
     connect(mEditor, &QPlainTextEdit::textChanged, this, &SCgScsPanel::onEditorChanged);
     connect(mEditor, &QPlainTextEdit::cursorPositionChanged,
             this, &SCgScsPanel::onCursorPositionChanged);
@@ -552,8 +545,20 @@ void SCgScsPanel::onCursorPositionChanged()
     emit sceneCoordinateHovered(QPointF(x, y));
 }
 
+void SCgScsPanel::flushPendingEdit()
+{
+    mTimer->stop();
+    const QString source = text();
+    const QString meaningful = normalizedScsText(source);
+    if (meaningful == mLastMeaningfulText)
+        return;
+    mLastMeaningfulText = meaningful;
+    emit textEdited(source);
+}
+
 void SCgScsPanel::onEditorChanged()
 {
     if (mTimer)
         mTimer->start();
+    emit sourceChanged();
 }

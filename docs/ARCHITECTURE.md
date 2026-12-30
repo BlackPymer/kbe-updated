@@ -103,26 +103,17 @@ collaboration snapshots use UUIDs only.
 
 ## Collaboration
 
-The host device is the only server: `CollabServer` embeds an HTTP listener
-and a UDP beacon (port 45454).  The beacon is a local-network broadcast only;
-there is no cloud component.  Clients accept both a manual `host:port` and
-discovery announcements.
-
-The host is authoritative. Clients exchange full snapshots. The host performs
-a three-way merge using each peer's last snapshot as a baseline:
-
-* peer object changed relative to baseline → apply to host;
-* host object unchanged by peer → keep host version;
-* object present in baseline but missing from the peer → delete.
-
-The merge is object-level, not field-level. See
-[COLLABORATION.md](COLLABORATION.md) for the protocol and the CRDT roadmap.
+Direct sessions use the embedded HTTP listener and a LAN discovery beacon.
+Cloud rooms use a relay. The host can merge a peer's changes by comparing
+the incoming snapshot with the last snapshot shared with that peer. Objects
+unchanged by the peer retain host edits. Missing objects from the baseline
+represent deletions. See [COLLABORATION.md](COLLABORATION.md) for details.
 
 ## Build system
 
 The old qmake/Qt4 build was replaced by CMake with `AUTOMOC`/`AUTOUIC`/
-`AUTORCC`. Qt 5.15 is the current target; the CMake file also detects Qt 6
-(`Core5Compat` is added when available). The bundled `depends/antlr3c` headers
+`AUTORCC`. CMake requires Qt 5.12 or newer in the Qt 5 series. CI targets Qt 5.15.
+A Qt 6 port is still pending. The bundled `depends/antlr3c` headers
 are kept for reference; the SCS plugin links the system/local ANTLR 3 C
 runtime.
 

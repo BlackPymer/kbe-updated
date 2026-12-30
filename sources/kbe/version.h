@@ -21,7 +21,10 @@ public:
     }
 
 
-    friend bool operator < (Version const &v1, Version const &v2)   { return (v1.getMajor() < v2.getMajor()) ? true : (v1.getMinor() < v2.getMinor()) ;}
+    friend bool operator < (const Version &v1, const Version &v2)
+    {
+        return v1.mVersion < v2.mVersion;
+    }
     friend bool operator >=(Version const &v1, Version const &v2)   { return !(v1 < v2); }
     friend bool operator > (Version const &v1, Version const &v2)   { return (v2 < v1); }
     friend bool operator <=(Version const &v1, Version const &v2)   { return !(v1 > v2); }
