@@ -16,7 +16,9 @@
 #include <QIcon>
 #include <QUndoStack>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QIODevice>
 #include <QMessageBox>
 #include <QSaveFile>
 #include <QTextStream>
@@ -136,7 +138,7 @@ bool SCsWindow::loadFromFile(const QString &fileName)
 bool SCsWindow::saveToFile(const QString &fileName)
 {
     QSaveFile fileOut(fileName);
-    if (!fileOut.open(QFile::WriteOnly | QFile::Text))
+    if (!fileOut.open(QIODevice::WriteOnly | QIODevice::Text))
     {
         QMessageBox::warning(0, tr("error"),
                              tr("Can't save file %1:\n%2.")
