@@ -30,6 +30,8 @@
 
 #include <cstdio>
 
+#include "version.h"
+
 static int failures = 0;
 
 #define CHECK(condition, message)                                              \
@@ -1582,10 +1584,20 @@ static void testUndoRedoDoesNotDoubleDelete()
     // touch already-destroyed scene items.
 }
 
+static void testVersionOrder()
+{
+    const Version older(0, 7, 3, QString(), 0, QString());
+    const Version newer(0, 7, 4, QString(), 0, QString());
+    const Version nextMajor(1, 0, 0, QString(), 0, QString());
+    CHECK(older < newer && older != newer, "patch numbers must affect ordering");
+    CHECK(newer < nextMajor && !(nextMajor < newer), "major must take precedence");
+}
+
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
 
+    testVersionOrder();
     testBusExtensionKeepsArrowAnchor();
     testDetachedArrowDoesNotCrash();
     testDeletingNodeDoesNotDeleteNeighbours();

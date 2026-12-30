@@ -583,6 +583,48 @@ static void testGridAlignmentKeepsCanvasGrid()
     settings.setValue("/kbe/Appearance/Grid", oldGrid);
 }
 
+static void testImmediateScsSave()
+{
+    QTemporaryDir dir;
+    CHECK(dir.isValid(), "temporary project directory must be available");
+    if (!dir.isValid())
+        return;
+    SCgWindow window("immediate-save");
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorInterface *document = &window;
+    auto *editor = window.findChild<QPlainTextEdit*>("scsEditor");
+    auto *panel = window.findChild<SCgScsPanel*>();
+    CHECK(editor && panel, "SCS editor must be present");
+    if (!editor || !panel)
+        return;
+
+    const QString gwf = dir.filePath("quick.gwf");
+    const QString source = QStringLiteral("alpha -> beta;;\n");
+    editor->setPlainText(source);
+    CHECK(!document->isSaved(), "a pending source edit must prevent silent close");
+    CHECK(window.saveToFile(gwf), "saving before the debounce must succeed");
+    CHECK(document->isSaved() && !panel->hasPendingEdit(),
+          "save must apply pending conversion exactly once");
+    SCgWindow reopened("quick-reopen");
+    reopened.setAttribute(Qt::WA_DeleteOnClose, false);
+    CHECK(reopened.loadFromFile(gwf), "saved graph must reopen");
+    CHECK(countObjects(reopened.findChild<SCgScene*>(), SCgPair::Type) == 1,
+          "GWF must include the last edit without importing SCS again");
+
+    const QString formatted = QStringLiteral("\n") + source;
+    editor->setPlainText(formatted);
+    panel->flushPendingEdit();
+    CHECK(!document->isSaved(), "formatting edits must be saved even without conversion");
+    CHECK(window.saveToFile(gwf), "source formatting must save");
+    QFile sidecar(dir.filePath("quick.scs"));
+    CHECK(sidecar.open(QIODevice::ReadOnly | QIODevice::Text) &&
+          QString::fromUtf8(sidecar.readAll()) == formatted,
+          "a short buffered source must be written in full");
+    editor->setPlainText(QStringLiteral("alpha -> ;;"));
+    panel->flushPendingEdit();
+    CHECK(!document->isSaved(), "unfinished input must not bypass the close prompt");
+}
+
 static void testScsProject()
 {
     QTemporaryDir dir;
@@ -981,6 +1023,7 @@ int main(int argc, char *argv[])
     testRemoteCursorAnimation();
     testScsBlankLineDoesNotReapply();
     testGridAlignmentKeepsCanvasGrid();
+    testImmediateScsSave();
     testScsProject();
     testScsEditPreservesDuplicateLayout();
     testScsOldGwfImport();

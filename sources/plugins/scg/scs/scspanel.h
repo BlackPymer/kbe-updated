@@ -45,8 +45,11 @@ public:
     bool editorHasFocus() const;
     //! True while an SCS text edit is waiting for the conversion debounce.
     bool hasPendingEdit() const;
+    void flushPendingEdit();
 
 signals:
+    //! The source is dirty even before conversion or if parsing fails.
+    void sourceChanged();
     //! Emitted after a short idle period, not on every keystroke.
     void textEdited(const QString &text);
     //! The text cursor is on a coordinate pair inside `// kbe-coords`.

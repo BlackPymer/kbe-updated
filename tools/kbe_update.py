@@ -102,14 +102,19 @@ def parse_asset_name(name: str) -> tuple:
     return (match.group(1), match.group(2) or "", match.group(3))
 
 
-def read_build_info(install_dir: Path) -> dict:
+def read_build_info(install_dir: Path, *, package: bool = False) -> dict:
     info = {}
     info_path = install_dir / "build-info.json"
     if info_path.is_file():
         try:
             info = json.loads(info_path.read_text(encoding="utf-8-sig"))
+            if not isinstance(info, dict):
+                raise ValueError("expected a JSON object")
         except (OSError, ValueError) as exc:
+            if package:
+                die("invalid package build-info.json: " + str(exc))
             eprint("warning: cannot read build-info.json: " + str(exc))
+            info = {}
 
     version = str(info.get("version") or "")
     revision = str(info.get("revision") or "")
@@ -122,7 +127,7 @@ def read_build_info(install_dir: Path) -> dict:
     return {
         "version": version or "0.0.0",
         "revision": revision,
-        "platform": str(info.get("platform") or platform_key()),
+        "platform": str(info.get("platform") or ("" if package else platform_key())),
         "commit": str(info.get("commit") or "unknown"),
         "repository": str(info.get("repository") or REPOSITORY),
     }
@@ -323,6 +328,28 @@ def is_install_root(path: Path) -> bool:
     for app in path.glob("*.app"):
         if (app / "Contents/MacOS/kbe").is_file():
             return True
+    return False
+
+
+def validate_package(root: Path, target: str) -> None:
+    if target.startswith("windows-"):
+        valid = (root / "kbe.exe").is_file()
+    elif target.startswith("macos-"):
+        valid = any((app / "Contents/MacOS/kbe").is_file()
+                    for app in root.glob("*.app"))
+    else:
+        valid = target.startswith("linux-") and (root / "kbe").is_file()
+    if not valid:
+        die("archive does not contain a KBE executable for " + target)
+
+
+def confirm_install(name: str) -> bool:
+    if not sys.stdin.isatty():
+        die("confirmation required; pass --yes")
+    answer = input("Install %s? [y/N] " % name).strip().lower()
+    if answer in ("y", "yes", "д", "да"):
+        return True
+    print("Cancelled.")
     return False
 
 
@@ -573,17 +600,16 @@ def main() -> int:
             if not archive.is_file():
                 die("local ZIP does not exist: " + str(archive))
 
-            parsed_version, parsed_revision, _ = parse_asset_name(archive.name)
-            version_text = parsed_version
-            if version_tuple(version_text) == (0, 0, 0):
-                version_text = info["version"]
-            revision_text = args.revision or parsed_revision
-            new_version = version_tuple(version_text)
-            new_revision = revision_number(revision_text)
-            if new_version == (0, 0, 0):
-                die("cannot determine version from the ZIP name")
-            asset = None
-            assets = []
+            parsed_version, revision_text, archive_platform = parse_asset_name(archive.name)
+            if archive_platform and archive_platform != target_platform:
+                die("archive name is for %s, expected %s" %
+                    (archive_platform, target_platform))
+            checksum_path = Path(str(archive) + ".sha256")
+            if checksum_path.is_file():
+                report_progress("verifying", archive.name)
+                verify_sha256(archive, checksum_path)
+            elif args.require_checksum:
+                die("missing checksum: " + str(checksum_path))
         else:
             release = fetch_release(repository, token)
             assets = list(release.get("assets") or [])
@@ -608,13 +634,8 @@ def main() -> int:
                 print("Update available: " + asset["name"])
                 return UPDATE_AVAILABLE
 
-            if not args.yes:
-                if not sys.stdin.isatty():
-                    die("confirmation required; pass --yes")
-                answer = input("Install %s? [y/N] " % asset["name"]).strip().lower()
-                if answer not in ("y", "yes", "д", "да"):
-                    print("Cancelled.")
-                    return 0
+            if not args.yes and not args.dry_run and not confirm_install(asset["name"]):
+                return 0
 
             report_progress("downloading", asset["name"] + " 0 0 0")
             archive = temp_dir / asset["name"]
@@ -651,8 +672,30 @@ def main() -> int:
         extract_dir.mkdir()
         safe_extract(archive, extract_dir)
         new_root = find_new_root(extract_dir)
+        validate_package(new_root, target_platform)
+        new_info = read_build_info(new_root, package=True)
+        if new_info["platform"] and new_info["platform"] != target_platform:
+            die("package is for %s, expected %s" % (new_info["platform"], target_platform))
+        if new_info["version"] == "0.0.0":
+            new_info["version"] = parsed_version
+        if args.from_zip:
+            new_info["revision"] = args.revision or new_info["revision"] or revision_text
+            if args.check:
+                candidate = (version_tuple(new_info["version"]),
+                             revision_number(new_info["revision"]))
+                if candidate[0] == (0, 0, 0):
+                    die("cannot determine version from ZIP name or build-info.json")
+                current = (current_version, current_revision)
+                if args.force or candidate > current or (
+                        candidate == current and new_info["commit"] != "unknown" and
+                        not commit_matches(info["commit"], new_info["commit"])):
+                    print("Update available: " + archive.name)
+                    return UPDATE_AVAILABLE
+                print("Already up to date.")
+                return 0
+            if not args.dry_run and not args.yes and not confirm_install(archive.name):
+                return 0
         ensure_executables(new_root)
-        new_info = read_build_info(new_root)
         print("Install directory: " + str(install_dir))
         print("New build: " +
               build_label(new_info["version"], new_info["revision"]))

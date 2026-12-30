@@ -34,6 +34,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
+#include <QSaveFile>
+#include <QMessageBox>
 #include <QTextStream>
 #include <QSignalBlocker>
 #include <QEvent>
@@ -176,6 +178,13 @@ SCgWindow::SCgWindow(const QString& _windowTitle, QWidget *parent)
     mSplitter->setStretchFactor(0, 3);
     mSplitter->setStretchFactor(1, 2);
     mSplitter->setSizes(QList<int>() << 760 << 420);
+    connect(mScsPanel, &SCgScsPanel::sourceChanged, this, [this]() {
+        if (mUpdatingScs || mScsDirty)
+            return;
+        mScsDirty = true;
+        setWindowModified(true);
+        emitEvent(EditorObserverInterface::ContentChanged);
+    });
     connect(mScsPanel, &SCgScsPanel::textEdited,
             this, &SCgWindow::onScsTextEdited);
     connect(mScsPanel, &SCgScsPanel::sceneCoordinateHovered,
@@ -285,7 +294,7 @@ void SCgWindow::createActions()
     mActionScsPanel = new QAction(tr("SCS code panel"), this);
     mActionScsPanel->setCheckable(true);
     mActionScsPanel->setChecked(true);
-    mActionScsPanel->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")));
+    mActionScsPanel->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+S")));
     mActionScsPanel->setToolTip(tr("Show/hide the SCS source of this graph"));
     connect(mActionScsPanel, &QAction::toggled,
             this, &SCgWindow::onToggleScsPanel);
@@ -970,29 +979,6 @@ bool SCgWindow::loadScsSidecar(const QString &scsPath, bool applyToGraph)
     return true;
 }
 
-bool SCgWindow::saveScsSidecar(const QString &scsPath)
-{
-    if (scsPath.isEmpty())
-        return false;
-
-    QString text = mScsPanel ? mScsPanel->text() : QString();
-    if (text.trimmed().isEmpty() && mScene)
-        text = Scs::Converter::generate(mScene, mScsLabelTokens);
-
-    QFile file(scsPath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
-        return false;
-
-    QTextStream stream(&file);
-    stream.setCodec("UTF-8");
-    stream << text;
-    bool ok = stream.status() == QTextStream::Ok;
-    file.close();
-    if (ok)
-        mScsFilePath = scsPath;
-    return ok;
-}
-
 bool SCgWindow::loadFromFile(const QString &fileName)
 {
     const QFileInfo info(fileName);
@@ -1065,12 +1051,38 @@ bool SCgWindow::saveToFile(const QString &fileName)
     const QString scsPath = ext == QLatin1String("scs")
             ? fileName : info.dir().filePath(base + QStringLiteral(".scs"));
 
+    // Save can run before the 300 ms conversion timer fires.
+    if (mScsPanel && mScsPanel->hasPendingEdit())
+        mScsPanel->flushPendingEdit();
+
+    // Stage the source first so an unwritable sidecar leaves the GWF intact.
+    // Each rename is atomic, but the pair cannot be committed in one rename.
+    QSaveFile sidecar(scsPath);
+    auto sourceError = [this, &scsPath, &sidecar]() {
+        QMessageBox::warning(this, tr("Save project"),
+                             tr("Could not save %1.\n%2").arg(scsPath, sidecar.errorString()));
+        return false;
+    };
+    if (!sidecar.open(QIODevice::WriteOnly | QIODevice::Text))
+        return sourceError();
+
+    QString text = mScsPanel ? mScsPanel->text() : QString();
+    if (text.trimmed().isEmpty() && mScene && !mScsDirty)
+        text = Scs::Converter::generate(mScene, mScsLabelTokens);
+    {
+        QTextStream stream(&sidecar);
+        stream.setCodec("UTF-8");
+        stream << text;
+        stream.flush();
+        if (stream.status() != QTextStream::Ok || !sidecar.flush())
+            return sourceError();
+    }
+
     GWFFileWriter writer;
     if (!writer.save(gwfPath, mView->scene()))
         return false;
-
-    if (!saveScsSidecar(scsPath))
-        return false;
+    if (!sidecar.commit())
+        return sourceError();
 
     mFileName = fileName;
     mScsFilePath = scsPath;
@@ -1579,7 +1591,7 @@ void SCgWindow::deleteMenu()
 
 void SCgWindow::stackCleanStateChanged(bool value)
 {
-    setWindowModified(!value);
+    setWindowModified(!value || mScsDirty);
     updateStatusBar();
     emitEvent(EditorObserverInterface::ContentChanged);
 }

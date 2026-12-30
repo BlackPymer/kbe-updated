@@ -12,7 +12,8 @@
 #include "scgcontour.h"
 
 #include <QMessageBox>
-#include <QFile>
+#include <QIODevice>
+#include <QSaveFile>
 #include <QTextCodec>
 #include <QApplication>
 
@@ -31,8 +32,8 @@ bool GWFFileWriter::save(QString file_name, QObject *input)
 {
     SCgScene *scene = qobject_cast<SCgScene*>(input);
 
-        QFile fileOut(file_name);
-        if (!fileOut.open(QFile::WriteOnly | QFile::Text)) {
+        QSaveFile fileOut(file_name);
+        if (!fileOut.open(QIODevice::WriteOnly | QIODevice::Text)) {
                  QMessageBox::warning(0, qAppName(),
                                       QObject::tr("File saving error.\nCannot write file %1:\n%2.")
                                       .arg(file_name)
@@ -55,6 +56,12 @@ bool GWFFileWriter::save(QString file_name, QObject *input)
 
         stream.finishWriting();
 
-        fileOut.close();
+        if (stream.hasError() || !fileOut.commit())
+        {
+            QMessageBox::warning(0, qAppName(),
+                                 QObject::tr("Could not save %1.\n%2")
+                                     .arg(file_name, fileOut.errorString()));
+            return false;
+        }
         return true;
 }

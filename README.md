@@ -184,7 +184,7 @@ the swap. Python 3.8+ is required; see `docs/UPDATE.md`.
 Every SCg document can be edited together with its SCS source:
 
 - the right-hand **SCS code** panel is toggled from the toolbar, `Edit` or
-  `View → SCS code panel` (`Ctrl+Shift+S`);
+  `View → SCS code panel` (`Ctrl+Alt+S`);
 - graph changes regenerate SCS and SCS edits update the graph in real time;
 - a project saves `<name>.gwf` and `<name>.scs` together;
 - opening either file imports the same project, including legacy GWFs without
@@ -197,23 +197,20 @@ See `docs/SCS.md` for the supported SCS subset and limitations.
 
 ### CI and releases
 
-GitHub Actions (`.github/workflows/build.yml`) builds and tests the project on
-every push and pull request:
+GitHub Actions ([build.yml](.github/workflows/build.yml)) runs on pull
+requests, pushes to `main`, tags matching `v*` and manual dispatch.
 
-- **Linux x86_64** on Ubuntu 24.04;
-- **Windows x86_64** with MSYS2/MinGW and Qt 5.15.
+| Build | Qt regression tests | Standalone SCS plugin |
+| --- | --- | --- |
+| Linux x86_64 (Ubuntu 24.04) | Yes | Yes |
+| Windows x86_64 (MSYS2 UCRT64) | Yes | No |
+| macOS x86_64 | Yes | No |
+| macOS arm64 (cross-compiled) | Bundle checks only | No |
 
-On pushes it packages both platforms and publishes downloadable releases:
-
-- branch `main` → rolling **latest** release;
-- tag `v0.7.4` (or any `v*`) → versioned release.
-
-Both jobs run the full regression suite, including the live-session server /
-client tests, and the Windows job also starts the packaged `kbe.exe` to verify
-that the deployed Qt runtime and plugins load. Windows currently ships the SCg
-graph editor; the optional SCS text-editor plugin is disabled there because it
-needs a Windows build of the ANTLR3 C runtime. Live collaboration and the MCP
-bridge are cross-platform.
+All four builds include the SCg editor with its SCS panel. The separate
+text-editor plugin requires the ANTLR 3 C runtime. Pull requests build
+artifacts without publishing a release. Pushes to `main` update the rolling
+`latest` release and `v*` tags publish versioned releases.
 
 ### Tests
 
@@ -229,7 +226,9 @@ QT_QPA_PLATFORM=offscreen ./bin/live_tests
 
 The suite covers bus-anchor preservation, detached-arrow gestures, JSON
 round-trips, undo/redo ownership, the HTTP collaboration protocol and a full
-two-document live-session exchange.
+two-document live-session exchange. If Python 3.8+ is available at configure
+time, CTest also runs offline updater and MCP checks. Run those separately
+from the repository root with `python3 -B tests/test_tools.py`.
 
 ---
 

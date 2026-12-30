@@ -16,8 +16,11 @@
 #include <QIcon>
 #include <QUndoStack>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QIODevice>
 #include <QMessageBox>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QShortcut>
 #include <QTextCodec>
@@ -134,8 +137,8 @@ bool SCsWindow::loadFromFile(const QString &fileName)
 
 bool SCsWindow::saveToFile(const QString &fileName)
 {
-    QFile fileOut(fileName);
-    if (!fileOut.open(QFile::WriteOnly | QFile::Text))
+    QSaveFile fileOut(fileName);
+    if (!fileOut.open(QIODevice::WriteOnly | QIODevice::Text))
     {
         QMessageBox::warning(0, tr("error"),
                              tr("Can't save file %1:\n%2.")
@@ -151,7 +154,13 @@ bool SCsWindow::saveToFile(const QString &fileName)
         content += "\n";
 
     out << content;
-    fileOut.close();
+    out.flush();
+    if (out.status() != QTextStream::Ok || !fileOut.commit())
+    {
+        QMessageBox::warning(this, tr("Save file"),
+                             tr("Could not save %1.\n%2").arg(fileName, fileOut.errorString()));
+        return false;
+    }
 
     mFileName = fileName;
     setWindowTitle(mFileName + QStringLiteral("[*]"));

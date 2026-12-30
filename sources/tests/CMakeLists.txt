@@ -58,3 +58,9 @@ foreach(_test kbe_tests collab_tests live_tests ${KBE_TEST_TARGETS})
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/bin
     )
 endforeach()
+
+find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
+if (Python3_Interpreter_FOUND)
+    add_test(NAME tool_tests
+        COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_ROOT_DIR}/../tests/test_tools.py")
+endif()
