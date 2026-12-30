@@ -1,5 +1,33 @@
 # Changelog — KBE Studio fork
 
+## 0.7.5 — safer saves, validated updater and incremental updates
+
+### Added
+
+* Incremental auto-updates: release archives are published with a per-file
+  SHA256 manifest (`*.manifest.json`).  The updater downloads only changed,
+  added or removed files from the release ZIP using HTTP Range requests,
+  verifies every file hash, and falls back to the full archive if a range
+  download is unavailable or too many files changed.
+* The installed `.kbe-manifest.json` lets subsequent updates clean up files
+  removed by newer versions while preserving user documents.
+
+### Fixed
+
+* Unsaved SCS edits are now protected: formatting-only changes mark the
+  project dirty, pending debounced edits are flushed before saving, and a
+  cancelled or failed save no longer closes the tab.
+* GWF, SCS sidecar and standalone SCS saves are staged atomically with
+  `QSaveFile`.
+* The SCS panel shortcut is `Ctrl+Alt+S` to avoid colliding with Save As
+  (`Ctrl+Shift+S`).
+* Version ordering compares major/minor/patch numbers correctly.
+* Updater validates the platform/layout and `build-info.json` of packages,
+  verifies offline ZIP checksums, and supports `--check`, `--dry-run` and
+  explicit offline rollback.
+* MCP object deletion removes transitive pairs/buses safely (including
+  cycles), and patching a newly added UID no longer creates duplicates.
+
 ## 0.7.4 — stable macOS release and Not defined nodes
 
 ### Fixed

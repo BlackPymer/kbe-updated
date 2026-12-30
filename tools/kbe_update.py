@@ -4,7 +4,9 @@
 The portable Linux/Windows archives ship this script next to the application.
 It checks the rolling GitHub release, compares the build version, downloads
 the matching portable ZIP (with its SHA256 checksum when published) and swaps
-the installation directory.
+the installation directory.  When the release publishes a per-file manifest,
+only changed files are fetched from the ZIP with HTTP Range requests; otherwise
+(or on any Range/manifest problem) it transparently falls back to the full ZIP.
 
 No third-party Python packages are required.  Python 3.8+ is enough.
 
@@ -24,6 +26,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -31,6 +34,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path
 
 REPOSITORY = "BlackPymer/kbe-updated"
@@ -320,6 +324,446 @@ def safe_extract(archive: Path, destination: Path) -> None:
                                      if member.is_dir() else file_mode)
                     except OSError:
                         pass
+
+
+MANIFEST_FILENAME = ".kbe-manifest.json"
+MANIFEST_FORMAT = "kbe-install-manifest"
+DELTA_MAX_FILES = 120
+DELTA_MAX_RATIO = 0.65
+
+
+class DeltaUnavailable(Exception):
+    """Incremental update cannot be used; caller falls back to the full ZIP."""
+
+
+def open_asset(url: str, token: str | None = None,
+               byte_range: str | None = None, timeout: int = 60):
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/octet-stream",
+    }
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    if byte_range:
+        headers["Range"] = byte_range
+    return urllib.request.urlopen(
+        urllib.request.Request(url, headers=headers), timeout=timeout)
+
+
+def fetch_asset_bytes(url: str, token: str | None,
+                      limit: int = 8 * 1024 * 1024) -> bytes:
+    try:
+        with open_asset(url, token) as response:
+            data = response.read(limit + 1)
+    except Exception as exc:
+        raise DeltaUnavailable("cannot fetch asset: %s" % exc)
+    if len(data) > limit:
+        raise DeltaUnavailable("asset is too large")
+    return data
+
+
+def manifest_asset(assets: list, asset: dict) -> dict | None:
+    name = str(asset.get("name") or "")
+    if not name.endswith(".zip"):
+        return None
+    wanted = name[:-4] + ".manifest.json"
+    for candidate in assets:
+        if candidate.get("name") == wanted:
+            return candidate
+    return None
+
+
+def _safe_relative(path: str) -> str:
+    normalized = str(path).replace("\\", "/")
+    if not normalized or normalized.startswith("/") or "\x00" in normalized:
+        raise DeltaUnavailable("unsafe manifest path")
+    parts = Path(normalized).parts
+    if any(part in ("", ".", "..") for part in parts):
+        raise DeltaUnavailable("unsafe manifest path: " + normalized)
+    return "/".join(parts)
+
+
+def parse_manifest(data: bytes, asset_name: str, target_platform: str) -> dict:
+    try:
+        manifest = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise DeltaUnavailable("invalid manifest: %s" % exc)
+    if not isinstance(manifest, dict):
+        raise DeltaUnavailable("manifest is not an object")
+    if manifest.get("format") != MANIFEST_FORMAT:
+        raise DeltaUnavailable("unsupported manifest format")
+    asset_version, _revision, _platform = parse_asset_name(asset_name)
+    if manifest.get("version") != asset_version:
+        raise DeltaUnavailable("manifest version mismatch")
+    if manifest.get("platform") != target_platform:
+        raise DeltaUnavailable("manifest platform mismatch")
+    if manifest.get("asset") != asset_name:
+        raise DeltaUnavailable("manifest asset mismatch")
+    root = manifest.get("root")
+    if not isinstance(root, str) or not root or "/" in root or "\\" in root:
+        raise DeltaUnavailable("invalid manifest root")
+    files = manifest.get("files")
+    if not isinstance(files, dict) or not files:
+        raise DeltaUnavailable("manifest has no files")
+    cleaned = {}
+    for relative, entry in files.items():
+        relative = _safe_relative(relative)
+        if not isinstance(entry, dict):
+            raise DeltaUnavailable("invalid manifest entry: " + relative)
+        kind = entry.get("type")
+        if kind == "symlink":
+            target = entry.get("target")
+            if not isinstance(target, str) or not target:
+                raise DeltaUnavailable("invalid symlink target: " + relative)
+            cleaned[relative] = {"type": "symlink", "target": target}
+        elif kind == "file":
+            size = entry.get("size")
+            digest = entry.get("sha256")
+            mode = entry.get("mode")
+            if not isinstance(size, int) or size < 0:
+                raise DeltaUnavailable("invalid file size: " + relative)
+            if not isinstance(digest, str) or re.fullmatch(r"[0-9a-fA-F]{64}", digest) is None:
+                raise DeltaUnavailable("invalid file hash: " + relative)
+            item = {"type": "file", "size": size,
+                    "sha256": digest.lower()}
+            if isinstance(mode, int):
+                item["mode"] = mode & 0o777
+            cleaned[relative] = item
+        else:
+            raise DeltaUnavailable("unsupported manifest entry: " + relative)
+    manifest = dict(manifest)
+    manifest["files"] = cleaned
+    return manifest
+
+
+class RemoteZip:
+    """Read just the requested members of a remote ZIP using HTTP Range."""
+
+    def __init__(self, url: str, size: int, token: str | None = None):
+        self.url = url
+        self.size = int(size or 0)
+        self.token = token
+        if self.size <= 0:
+            raise DeltaUnavailable("remote archive size is unknown")
+        self.entries = self._read_directory()
+
+    def _range(self, offset: int, length: int) -> bytes:
+        if length <= 0:
+            return b""
+        end = offset + length - 1
+        if offset < 0 or end >= self.size or end < offset:
+            raise DeltaUnavailable("range outside archive")
+        try:
+            with open_asset(self.url, self.token,
+                            "bytes=%d-%d" % (offset, end)) as response:
+                if getattr(response, "status", None) != 206:
+                    raise DeltaUnavailable("server does not support Range")
+                data = response.read(length + 1)
+        except DeltaUnavailable:
+            raise
+        except Exception as exc:
+            raise DeltaUnavailable("range download failed: %s" % exc)
+        if len(data) != length:
+            raise DeltaUnavailable("short range response")
+        return data
+
+    def _read_directory(self) -> dict:
+        tail_length = min(self.size, 22 + 65535)
+        tail = self._range(self.size - tail_length, tail_length)
+        end_pos = tail.rfind(b"PK\x05\x06")
+        if end_pos < 0 or len(tail) - end_pos < 22:
+            raise DeltaUnavailable("ZIP end record not found")
+        (_sig, _disk, cd_disk, _entries_disk, entries,
+         cd_size, cd_offset, _comment_len) = struct.unpack_from(
+             "<4s4H2IH", tail, end_pos)
+        if cd_disk != 0 or entries == 0 or entries == 0xFFFF or \
+                cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
+            raise DeltaUnavailable("ZIP64 or empty archive is not supported")
+        if cd_offset + cd_size > self.size:
+            raise DeltaUnavailable("invalid central directory")
+        directory = self._range(cd_offset, cd_size)
+        result = {}
+        pos = 0
+        for _ in range(entries):
+            if pos + 46 > len(directory) or directory[pos:pos + 4] != b"PK\x01\x02":
+                raise DeltaUnavailable("invalid central directory")
+            (_sig, _made, _needed, flags, method, _time, _date, crc,
+             compressed, uncompressed, name_len, extra_len, comment_len,
+             disk_start, _internal, external, local_offset) = struct.unpack_from(
+                 "<4s6H3I5H2I", directory, pos)
+            if disk_start != 0 or compressed == 0xFFFFFFFF or \
+                    uncompressed == 0xFFFFFFFF or local_offset == 0xFFFFFFFF:
+                raise DeltaUnavailable("ZIP64 entries are not supported")
+            name_bytes = directory[pos + 46:pos + 46 + name_len]
+            encoding = "utf-8" if flags & 0x800 else "cp437"
+            try:
+                name = name_bytes.decode(encoding)
+            except UnicodeDecodeError:
+                raise DeltaUnavailable("invalid archive member name")
+            mode = (external >> 16) & 0xFFFF
+            result[name] = {
+                "method": method,
+                "compressed": compressed,
+                "uncompressed": uncompressed,
+                "local": local_offset,
+                "mode": mode,
+                "crc": crc,
+            }
+            pos += 46 + name_len + extra_len + comment_len
+        if not result:
+            raise DeltaUnavailable("empty central directory")
+        return result
+
+    def read_member(self, name: str) -> bytes:
+        entry = self.entries.get(name)
+        if entry is None:
+            raise DeltaUnavailable("member missing from remote ZIP: " + name)
+        header = self._range(entry["local"], 30)
+        if header[:4] != b"PK\x03\x04":
+            raise DeltaUnavailable("invalid local ZIP header")
+        name_len, extra_len = struct.unpack_from("<HH", header, 26)
+        data_offset = entry["local"] + 30 + name_len + extra_len
+        compressed = self._range(data_offset, entry["compressed"])
+        method = entry["method"]
+        if method == 0:
+            data = compressed
+        elif method == 8:
+            try:
+                data = zlib.decompress(compressed, -15)
+            except zlib.error as exc:
+                raise DeltaUnavailable("cannot inflate %s: %s" % (name, exc))
+        else:
+            raise DeltaUnavailable("unsupported ZIP compression method")
+        if len(data) != entry["uncompressed"]:
+            raise DeltaUnavailable("size mismatch for " + name)
+        if (zlib.crc32(data) & 0xFFFFFFFF) != entry["crc"]:
+            raise DeltaUnavailable("CRC mismatch for " + name)
+        return data
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load_installed_manifest(install_dir: Path) -> dict | None:
+    path = install_dir / MANIFEST_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("format") != MANIFEST_FORMAT:
+        return None
+    files = data.get("files")
+    if not isinstance(files, dict):
+        return None
+    return data
+
+
+def write_installed_manifest(install_dir: Path, manifest: dict) -> None:
+    data = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    temporary = install_dir / (MANIFEST_FILENAME + ".tmp")
+    temporary.write_bytes(data)
+    os.replace(temporary, install_dir / MANIFEST_FILENAME)
+
+
+def plan_delta(install_dir: Path, manifest: dict, remote: RemoteZip,
+               old_manifest: dict | None, progress=None) -> dict:
+    files = manifest["files"]
+    changed = []
+    for relative, entry in files.items():
+        target = install_dir / relative
+        try:
+            if entry["type"] == "symlink":
+                if target.is_symlink() and os.readlink(target) == entry["target"]:
+                    continue
+            else:
+                if (target.is_file() and not target.is_symlink() and
+                        target.stat().st_size == entry["size"] and
+                        sha256_file(target) == entry["sha256"]):
+                    continue
+        except OSError:
+            pass
+        changed.append(relative)
+
+    total_bytes = sum(
+        files[relative]["size"] if files[relative]["type"] == "file" else 0
+        for relative in changed)
+    if len(changed) > DELTA_MAX_FILES or \
+            total_bytes > max(64 * 1024, int(remote.size * DELTA_MAX_RATIO)):
+        raise DeltaUnavailable("too many files differ for an incremental update")
+
+    staged = {}
+    done = 0
+    if progress is not None:
+        progress(0, total_bytes)
+    for relative in changed:
+        entry = files[relative]
+        data = remote.read_member(manifest["root"] + "/" + relative)
+        if entry["type"] == "symlink":
+            try:
+                target = data.decode("utf-8")
+            except UnicodeDecodeError:
+                raise DeltaUnavailable("invalid symlink data: " + relative)
+            if target != entry["target"]:
+                raise DeltaUnavailable("symlink target mismatch: " + relative)
+        else:
+            if len(data) != entry["size"] or \
+                    hashlib.sha256(data).hexdigest() != entry["sha256"]:
+                raise DeltaUnavailable("file checksum mismatch: " + relative)
+        staged[relative] = data
+        done += len(data)
+        if progress is not None:
+            progress(done, total_bytes)
+
+    deletions = []
+    if old_manifest is not None:
+        old_files = old_manifest.get("files") or {}
+        if isinstance(old_files, dict):
+            for relative in sorted(set(old_files) - set(files)):
+                try:
+                    deletions.append(_safe_relative(relative))
+                except DeltaUnavailable:
+                    continue
+    return {
+        "manifest": manifest,
+        "staged": staged,
+        "deletions": deletions,
+    }
+
+
+def apply_delta(install_dir: Path, plan: dict) -> None:
+    manifest = plan["manifest"]
+    files = manifest["files"]
+    for relative, data in plan["staged"].items():
+        entry = files[relative]
+        target = install_dir / relative
+        if target.exists() and target.is_dir() and not target.is_symlink():
+            raise DeltaUnavailable("target is a directory: " + relative)
+        if target.parent.exists() and not target.parent.is_dir():
+            raise DeltaUnavailable("parent is not a directory: " + relative)
+    for relative in plan["deletions"]:
+        target = install_dir / relative
+        if target.exists() and target.is_dir() and not target.is_symlink():
+            raise DeltaUnavailable("cannot delete directory: " + relative)
+
+    for relative, data in plan["staged"].items():
+        entry = files[relative]
+        target = install_dir / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.name + ".kbe-tmp")
+        try:
+            if temporary.exists() or temporary.is_symlink():
+                temporary.unlink()
+            if entry["type"] == "symlink":
+                os.symlink(entry["target"], temporary)
+            else:
+                with open(temporary, "wb") as handle:
+                    handle.write(data)
+                if os.name != "nt" and entry.get("mode"):
+                    os.chmod(temporary, int(entry["mode"]) & 0o777)
+            os.replace(temporary, target)
+        except OSError as exc:
+            try:
+                if temporary.exists() or temporary.is_symlink():
+                    temporary.unlink()
+            except OSError:
+                pass
+            raise DeltaUnavailable("cannot replace %s: %s" % (relative, exc))
+
+    for relative in plan["deletions"]:
+        target = install_dir / relative
+        try:
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+        except OSError:
+            continue
+        parent = target.parent
+        while parent != install_dir and parent.is_dir():
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+            parent = parent.parent
+
+    write_installed_manifest(install_dir, manifest)
+
+
+def try_delta_update(install_dir: Path, assets: list, asset: dict,
+                     target_platform: str, token: str | None,
+                     args: argparse.Namespace, revision_text: str) -> int | None:
+    manifest_info = manifest_asset(assets, asset)
+    if manifest_info is None:
+        return None
+    checksum_info = checksum_asset(assets, manifest_info)
+    if checksum_info is None:
+        return None
+    try:
+        checksum_text = fetch_asset_bytes(
+            checksum_info["browser_download_url"], token).decode(
+                "utf-8", errors="replace")
+        match = re.search(r"\b([0-9a-fA-F]{64})\b", checksum_text)
+        if not match:
+            raise DeltaUnavailable("invalid manifest checksum file")
+        manifest_data = fetch_asset_bytes(
+            manifest_info["browser_download_url"], token)
+        if hashlib.sha256(manifest_data).hexdigest().lower() != match.group(1).lower():
+            raise DeltaUnavailable("manifest checksum mismatch")
+        manifest = parse_manifest(manifest_data, asset["name"], target_platform)
+        remote = RemoteZip(asset["browser_download_url"],
+                           int(asset.get("size") or 0), token)
+        old_manifest = load_installed_manifest(install_dir)
+        total_bytes = 0
+
+        def on_delta(done: int, total: int) -> None:
+            nonlocal total_bytes
+            total_bytes = total
+            percent = min(100, done * 100 // total) if total > 0 else 100
+            report_progress("downloading", "%s %d %d %d" % (
+                asset["name"], percent, done, total))
+
+        plan = plan_delta(install_dir, manifest, remote, old_manifest,
+                          on_delta)
+    except DeltaUnavailable as exc:
+        eprint("Incremental update unavailable (%s); using full archive." % exc)
+        return None
+
+    print("Incremental update: %d file(s), %d bytes changed" %
+          (len(plan["staged"]), total_bytes))
+    if args.dry_run:
+        print("Dry run: incremental update is valid; nothing was replaced.")
+        report_progress("done")
+        return 0
+
+    print("Install directory: " + str(install_dir))
+    print("New build: " + build_label(manifest["version"], revision_text))
+    report_progress("extracting", asset["name"])
+    if args.wait_pid:
+        report_progress("ready")
+        print("Waiting for KBE process %d to close..." % args.wait_pid,
+              flush=True)
+        if not wait_for_pid(args.wait_pid):
+            die("KBE did not close in time")
+    if app_is_running(install_dir):
+        die("KBE is running. Close it and run the updater again.")
+
+    try:
+        apply_delta(install_dir, plan)
+    except DeltaUnavailable as exc:
+        eprint("Incremental update failed (%s); using full archive." % exc)
+        return None
+
+    print("Updated to " +
+          build_label(manifest["version"], revision_text) + ".")
+    report_progress("done")
+    if not args.no_restart:
+        relaunch(install_dir)
+    return 0
 
 
 def is_install_root(path: Path) -> bool:
@@ -636,6 +1080,16 @@ def main() -> int:
 
             if not args.yes and not args.dry_run and not confirm_install(asset["name"]):
                 return 0
+
+            # Prefer a per-file delta when the release publishes a manifest.
+            # Any unsupported archive feature or Range failure falls back to
+            # the classic full-ZIP download below.
+            if not args.force and not args.keep_backup:
+                delta_result = try_delta_update(
+                    install_dir, assets, asset, target_platform, token,
+                    args, revision_text)
+                if delta_result is not None:
+                    return delta_result
 
             report_progress("downloading", asset["name"] + " 0 0 0")
             archive = temp_dir / asset["name"]

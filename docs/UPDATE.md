@@ -15,7 +15,7 @@ The portable archives include `tools/kbe_update.py` and a small launcher:
 | macOS | `./update.command` |
 
 All three launchers pass their arguments to the Python script. The script checks
-the rolling GitHub release, compares versions (for example `0.6.4` → `0.7.4`),
+the rolling GitHub release, compares versions (for example `0.6.4` → `0.7.5`),
 downloads the matching ZIP and replaces the installation directory. There is
 no third-party update server: only GitHub releases are used.
 
@@ -63,6 +63,17 @@ The modal update dialog polls that file and shows a determinate progress bar:
 downloaded percentage inside the bar, `X of Y MB` in the status line, then
 checksum verification, extraction and the final restart step.  The updater
 reports progress for every downloaded chunk, including the checksum download.
+
+## Incremental updates
+
+Starting with 0.7.5, releases also include a per-file manifest
+(`KBE-Studio-<version>-<platform>.manifest.json` and its `.sha256`).  When the
+release has a manifest, the updater compares local file SHA256 hashes with the
+manifest and downloads only changed/new files from the release ZIP using HTTP
+Range requests.  If the server does not support Range requests, the manifest is
+missing, or too many files changed, the updater automatically falls back to the
+classic full ZIP download.  Every file and the manifest itself are verified
+against their published SHA256 checksums before installation.
 
 ## What is verified
 

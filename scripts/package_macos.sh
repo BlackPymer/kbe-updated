@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
-VERSION="0.7.4"
+VERSION="0.7.5"
 ARCH="${MACOS_ARCH:-$(uname -m)}"
 case "$ARCH" in
     arm64|aarch64) ARCH="arm64" ;;
@@ -221,7 +221,7 @@ Live-сессии:
 SCS + SCG:
   File → New → "SCG + SCS project (two files)".
   Панель SCS справа включается кнопкой SCS / View → SCS code panel
-  (Ctrl+Shift+S). Проект сохраняет рядом name.gwf и name.scs.
+  (Ctrl+Alt+S). Проект сохраняет рядом name.gwf и name.scs.
 
 Автообновление:
   ./update.sh --check   — проверить новую сборку

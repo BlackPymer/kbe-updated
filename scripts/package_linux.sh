@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
-VERSION="0.7.4"
+VERSION="0.7.5"
 NAME="KBE-Studio-${VERSION}-linux-x86_64"
 DIST="$ROOT/dist/$NAME"
 QTPLUGINS="${QTPLUGINS:-/usr/lib/x86_64-linux-gnu/qt5/plugins}"
@@ -174,7 +174,7 @@ EOF
 chmod +x "$DIST/update.sh"
 
 cat > "$DIST/README.txt" <<'EOF'
-KBE Studio 0.7.4 — Linux x86_64
+KBE Studio 0.7.5 — Linux x86_64
 ==========================================
 
 Платформа: Linux x86_64 (собрано на Ubuntu 24.04, glibc 2.39).
@@ -191,7 +191,7 @@ KBE Studio 0.7.4 — Linux x86_64
 SCS + SCG:
   File → New → "SCG + SCS project (two files)".
   Панель SCS справа включается кнопкой SCS / View → SCS code panel
-  (Ctrl+Shift+S). Проект сохраняет рядом name.gwf и name.scs.
+  (Ctrl+Alt+S). Проект сохраняет рядом name.gwf и name.scs.
 
 Автообновление:
   ./update.sh --check   — проверить, есть ли новая сборка
